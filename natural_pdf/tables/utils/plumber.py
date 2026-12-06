@@ -75,19 +75,17 @@ def filter_page_for_exclusions(region, base_page, *, apply_exclusions: bool):
 
 
 def crop_page_to_region(page, bbox):
-    """Crop a pdfplumber page to the requested bbox, returning None if invalid."""
+    """Crop a pdfplumber page to the requested bbox, returning None if invalid.
 
-    page_bbox = page.bbox
-    clipped_bbox = (
-        max(bbox[0], page_bbox[0]),
-        max(bbox[1], page_bbox[1]),
-        min(bbox[2], page_bbox[2]),
-        min(bbox[3], page_bbox[3]),
-    )
+    The bbox is not clipped to the visible page: a region placed explicitly
+    over content outside the CropBox gets that content's table. Page-wide
+    extraction passes the page bounds, so it stays on the visible page.
+    """
 
-    if clipped_bbox[2] <= clipped_bbox[0] or clipped_bbox[3] <= clipped_bbox[1]:
+    x0, top, x1, bottom = (float(v) for v in bbox)
+    if x1 <= x0 or bottom <= top:
         return None
-    return page.crop(clipped_bbox)
+    return page.crop((x0, top, x1, bottom), strict=False)
 
 
 def process_tables_with_rtl(

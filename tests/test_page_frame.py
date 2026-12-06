@@ -570,3 +570,20 @@ def test_default_ocr_keeps_text_outside_the_cropbox():
         assert any(getattr(w, "source", None) == "ocr" for w in words)
         text = page.extract_text()
         assert "HidLeft" in text and "HiddenBelow" in text
+
+
+def test_tables_stop_at_the_visible_page_unless_a_region_reaches_outside():
+    """Page tables match the screen; a region placed past the CropBox reads there."""
+    from natural_pdf import PDF
+    from natural_pdf.elements.region import Region
+
+    expected = [list(row) for row in PDF(str(ORIGINAL)).pages[0].extract_table()]
+    assert expected and expected[0][0] == "Statute"
+
+    page = _open("cropbox_hides_table").pages[0]
+    assert page.height < 400
+    page_cells = {cell for row in page.extract_table() for cell in row if cell}
+    assert "Statute" not in page_cells
+
+    below = Region(page, (0, page.height, page.width, 792))
+    assert [list(row) for row in below.extract_table()] == expected

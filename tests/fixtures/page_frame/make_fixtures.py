@@ -116,6 +116,19 @@ def cropbox_hidden_text(path: PathLike) -> Path:
     return Path(path)
 
 
+def cropbox_hides_table(path: PathLike) -> Path:
+    """Page 1 with a CropBox over its top half, leaving the violations table out.
+
+    The table sits below user y=400, so in the visible frame it lies past the
+    page's bottom edge (element top > height).
+    """
+    with pikepdf.open(SOURCE) as pdf:
+        del pdf.pages[1:]
+        pdf.pages[0].obj[pikepdf.Name.CropBox] = pikepdf.Array([0, 400, 612, 792])
+        pdf.save(path, deterministic_id=True)
+    return Path(path)
+
+
 def vertical_text(path: PathLike) -> Path:
     """One Letter page with a horizontal line and two vertical lines of text."""
     pdf = pikepdf.new()
@@ -142,6 +155,7 @@ VARIANTS: Dict[str, Callable[[PathLike], Path]] = {
     "rotate270": rotate270,
     "cropbox_rotate90": cropbox_rotate90,
     "cropbox_hidden_text": cropbox_hidden_text,
+    "cropbox_hides_table": cropbox_hides_table,
     "vertical_text": vertical_text,
 }
 
