@@ -29,6 +29,15 @@ WORD_GAP_MAX_EM = 0.15
 WORD_GAP_MIN_EM = 0.07
 WORD_GAP_ADV_RATIO = 0.35
 DEFAULT_PHRASE_GAP_RATIO = 0.35
+DEFAULT_FONT_ATTRS: Tuple[str, ...] = (
+    "fontname",
+    "size",
+    "bold",
+    "italic",
+    "strike",
+    "underline",
+    "highlight",
+)
 
 
 @dataclass(frozen=True)
@@ -412,7 +421,7 @@ class WordEngine:
         # duplicate glyphs (for visual weight, overlays, or malformed content).
         char_to_index = {id(char_dict): idx for idx, char_dict in enumerate(prepared_char_dicts)}
 
-        split_attrs = list(dict.fromkeys(self._split_attrs + ["strike", "underline", "highlight"]))
+        split_attrs = list(dict.fromkeys(self._split_attrs))
         attributes_to_preserve = list(
             dict.fromkeys(
                 self._split_attrs

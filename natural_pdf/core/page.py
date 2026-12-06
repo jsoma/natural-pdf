@@ -207,9 +207,12 @@ class Page(
             parent: Parent PDF object that contains this page and provides access
                 to managers and global settings.
             index: Zero-based index of this page in the PDF document.
-            font_attrs: List of font attributes to consider when grouping characters
-                into words. Common attributes include ['fontname', 'size', 'flags'].
-                If None, uses default character-to-word grouping rules.
+            font_attrs: Attributes that start a new word element when they change
+                between adjacent characters. When None (default), uses
+                ``['fontname', 'size', 'bold', 'italic', 'strike', 'underline', 'highlight']``.
+                Omit decoration names to ignore decoration boundaries, or pass ``[]`` to
+                split only at spaces and spatial gaps. Character-level decoration flags
+                are still set either way.
             load_text: If True, load and process text elements from the PDF's text layer.
                 If False, skip text layer processing (useful for OCR-only workflows).
 

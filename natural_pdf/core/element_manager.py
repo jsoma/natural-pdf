@@ -21,7 +21,7 @@ from natural_pdf.core.decoration_detector import DecorationDetector
 from natural_pdf.core.element_loader import ElementLoader
 from natural_pdf.core.element_store import ElementStore
 from natural_pdf.core.ocr_converter import OCRConverter
-from natural_pdf.core.word_engine import WordEngine, WordEngineOptions
+from natural_pdf.core.word_engine import DEFAULT_FONT_ATTRS, WordEngine, WordEngineOptions
 from natural_pdf.elements.image import ImageElement
 from natural_pdf.elements.line import LineElement
 from natural_pdf.elements.rect import RectangleElement
@@ -74,10 +74,13 @@ class ElementManager:
 
         Args:
             page: The parent Page object
-            font_attrs: Font attributes to consider when grouping characters into words.
-                       Default: ['fontname', 'size', 'bold', 'italic']
-                       None: Only consider spatial relationships
-                       List: Custom attributes to consider
+            font_attrs: Attributes that start a new word element when they change
+                       between adjacent characters. Defaults to
+                       ``['fontname', 'size', 'bold', 'italic', 'strike', 'underline', 'highlight']``
+                       when ``None``. Pass a custom list (for example without decoration
+                       attributes) to ignore changes in omitted attributes, or ``[]`` to
+                       split only at spaces and spatial gaps. Character-level decoration
+                       flags are still set either way.
             load_text: Whether to load text elements from the PDF (default: True).
         """
         self._page = page
@@ -86,10 +89,8 @@ class ElementManager:
         self._raw_char_dicts: Optional[List[Dict[str, Any]]] = None
         self._preserved_elements: Dict[str, List[Any]] = {}
         self._auto_tolerances: Dict[str, float] = {}
-        # Default to splitting by fontname, size, bold, italic if not specified
-        # Renamed internal variable for clarity
         self._word_split_attributes = (
-            ["fontname", "size", "bold", "italic"] if font_attrs is None else font_attrs
+            list(DEFAULT_FONT_ATTRS) if font_attrs is None else list(font_attrs)
         )
         self._word_engine = WordEngine(
             self._word_split_attributes,

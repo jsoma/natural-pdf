@@ -604,8 +604,12 @@ class PDF(
         Args:
             path_or_url_or_stream: Path to the PDF file (str/Path), a URL (str),
                 or a file-like object (stream). URLs must start with 'http://' or 'https://'.
-            font_attrs: List of font attributes for grouping characters into words.
-                Common attributes include ['fontname', 'size']. Defaults to None.
+            font_attrs: Attributes that start a new word element when they change
+                between adjacent characters. When None (default), uses
+                ``['fontname', 'size', 'bold', 'italic', 'strike', 'underline', 'highlight']``.
+                Omit decoration names (for example ``['fontname', 'size', 'bold', 'italic']``)
+                to ignore decoration boundaries, or pass ``[]`` to split only at spaces and
+                spatial gaps. Character-level decoration flags are still set either way.
             keep_spaces: If True, include spaces in word elements during text extraction.
                 Defaults to True.
             text_tolerance: PDFplumber-style tolerance settings for text grouping.
@@ -636,7 +640,7 @@ class PDF(
             # With custom settings
             pdf = npdf.PDF("document.pdf",
                           text_layer=False,  # For OCR-only processing
-                          font_attrs=['fontname', 'size', 'flags'])
+                          font_attrs=['fontname', 'size', 'bold', 'italic'])
             ```
         """
         self._context = context or PDFContext.with_defaults()

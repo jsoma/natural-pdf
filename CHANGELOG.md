@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Breaking changes
+
+- `font_attrs` now controls decoration word boundaries as well as font and
+  style boundaries, defaulting to
+  `["fontname", "size", "bold", "italic", "strike", "underline", "highlight"]`.
+  Default `PDF(path)` behaviour is unchanged, while callers passing a custom
+  `font_attrs` list now need to include `"strike"`, `"underline"`, or
+  `"highlight"` explicitly to keep splitting words on those decorations. Pass
+  `font_attrs=[]` to split only at spaces and spatial gaps; character-level
+  decoration flags are still populated either way.
+
 ### Fixes
 
 - Pages with a CropBox, a MediaBox that does not start at (0, 0), or a

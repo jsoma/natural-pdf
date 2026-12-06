@@ -9,7 +9,7 @@ import pytest
 
 from natural_pdf import PDF
 from natural_pdf.core.element_manager import disable_text_sync
-from natural_pdf.core.word_engine import WordEngine, WordEngineOptions
+from natural_pdf.core.word_engine import DEFAULT_FONT_ATTRS, WordEngine, WordEngineOptions
 from natural_pdf.elements.text import TextElement
 
 
@@ -145,7 +145,7 @@ def _run_engine(
     page_height: float = 792.0,
 ) -> List[TextElement]:
     engine = WordEngine(
-        ["fontname", "size", "bold", "italic"] if split_attrs is None else split_attrs,
+        list(DEFAULT_FONT_ATTRS) if split_attrs is None else split_attrs,
         load_text=True,
     )
     options = WordEngineOptions(
@@ -778,5 +778,84 @@ def test_generated_pdf_underlined_plain_underlined_and_skip_ink_span(tmp_path):
         ]
     finally:
         pdf.close()
+
+
+def test_font_attrs_controls_decoration_word_boundaries(tmp_path):
+    """`font_attrs` controls decoration word splits; char-level decoration flags stay populated."""
+    probe_path = tmp_path / "font_attrs_probe.pdf"
+    # "Big" at 16pt Helvetica starts at x=40.0 and ends at ~63.1; placing the
+    # space right after "Big" gives a normal 3.33pt word space (< 0.35 * 12pt).
+    placements = [
+        ("See important details", 40.0, 240.0, 12.0),
+        ("Big", 40.0, 190.0, 16.0),
+        (" important details", 63.1, 190.0, 12.0),
+    ]
+    _write_minimal_helvetica_pdf(probe_path, placements)
+
+    l1 = _measure_char_spans(probe_path, 300.0 - 240.0 - 9.0)
+    ul_y1 = 300.0 - (l1[0]["bottom"] - 0.5)
+    # "See" = 0..2, "important" = 3..11, "details" = 12..18
+    l1_ul = (l1[3]["x0"], ul_y1, l1[11]["x1"], ul_y1)
+
+    l2 = _measure_char_spans(probe_path, 300.0 - 190.0 - 9.0)
+    # "Big" = 0..2, "important" = 3..11, "details" = 12..18
+    ul_y2 = 300.0 - (l2[3]["bottom"] - 0.5)
+    l2_ul = (l2[3]["x0"], ul_y2, l2[11]["x1"], ul_y2)
+
+    pdf_path = tmp_path / "font_attrs_decorations.pdf"
+    _write_minimal_helvetica_pdf(pdf_path, placements, lines=[l1_ul, l2_ul])
+
+    # 1. Default PDF(path): splits on both font/size and decorations.
+    pdf_default = PDF(str(pdf_path))
+    try:
+        words = sorted(
+            pdf_default.pages[0].find_all("text"),
+            key=lambda w: (round(w.top, 0), w.x0),
+        )
+        assert [(w.text, bool(w._obj.get("underline"))) for w in words] == [
+            ("See", False),
+            ("important", True),
+            ("details", False),
+            ("Big", False),
+            ("important", True),
+            ("details", False),
+        ]
+    finally:
+        pdf_default.close()
+
+    # 2. Custom font_attrs omitting decorations: ignores underline boundaries, keeps size splits,
+    #    and still annotates char-level underline flags.
+    pdf_no_decor = PDF(str(pdf_path), font_attrs=["fontname", "size", "bold", "italic"])
+    try:
+        page = pdf_no_decor.pages[0]
+        words = sorted(page.find_all("text"), key=lambda w: (round(w.top, 0), w.x0))
+        assert [w.text for w in words] == [
+            "See important details",
+            "Big",
+            "important details",
+        ]
+        line1_chars = [c for c in words[0]._char_dicts if not c["text"].isspace()]
+        assert [bool(c.get("underline")) for c in line1_chars[:3]] == [False, False, False]
+        assert all(bool(c.get("underline")) for c in line1_chars[3:12])
+        assert all(not bool(c.get("underline")) for c in line1_chars[12:])
+    finally:
+        pdf_no_decor.close()
+
+    # 3. font_attrs=[]: splits only at spaces and spatial gaps (ignores both size and decorations),
+    #    while char-level underline flags are still set.
+    pdf_empty = PDF(str(pdf_path), font_attrs=[])
+    try:
+        page = pdf_empty.pages[0]
+        words = sorted(page.find_all("text"), key=lambda w: (round(w.top, 0), w.x0))
+        assert [w.text for w in words] == [
+            "See important details",
+            "Big important details",
+        ]
+        line1_chars = [c for c in words[0]._char_dicts if not c["text"].isspace()]
+        assert [bool(c.get("underline")) for c in line1_chars[:3]] == [False, False, False]
+        assert all(bool(c.get("underline")) for c in line1_chars[3:12])
+        assert all(not bool(c.get("underline")) for c in line1_chars[12:])
+    finally:
+        pdf_empty.close()
 
 

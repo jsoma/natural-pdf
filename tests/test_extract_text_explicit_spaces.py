@@ -16,7 +16,7 @@ import pytest
 
 from natural_pdf import PDF
 from natural_pdf.core.decoration_detector import DecorationDetector
-from natural_pdf.core.word_engine import WordEngine, WordEngineOptions
+from natural_pdf.core.word_engine import DEFAULT_FONT_ATTRS, WordEngine, WordEngineOptions
 from natural_pdf.elements.text import TextElement
 from natural_pdf.text.contracts import SpatialTextInput
 from natural_pdf.text.operations import (
@@ -114,7 +114,7 @@ def _run_word_engine(
         _parent=SimpleNamespace(_config={}),
         get_elements_by_type=lambda _: [],
     )
-    engine = WordEngine(["fontname", "size", "bold", "italic"])
+    engine = WordEngine(list(DEFAULT_FONT_ATTRS))
     options = WordEngineOptions(
         page_number=1,
         x_tolerance=x_tolerance,
