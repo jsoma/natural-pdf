@@ -35,7 +35,7 @@ def _real(name: str, value: object, *, positive: bool = False) -> float:
 
 
 def _coordinate(name: str, value: object) -> float:
-    """A finite real coordinate; pages with an offset MediaBox have negative ones."""
+    """A finite real coordinate; content outside the visible page has negative ones."""
     if isinstance(value, bool) or not isinstance(value, Real):
         raise TypeError(f"{name} must be a real number")
     result = float(value)

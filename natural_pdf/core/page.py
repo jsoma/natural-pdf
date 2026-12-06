@@ -64,6 +64,7 @@ from natural_pdf.core.interfaces import Bounds, SupportsSections
 from natural_pdf.core.mixins import SinglePageContextMixin
 from natural_pdf.core.ocr_contracts import OCRRequest
 from natural_pdf.core.ocr_mixin import OCRDirectTargetMixin
+from natural_pdf.core.page_frame import PageFrame, visible_plumber_page
 from natural_pdf.core.render_spec import RenderSpec, Visualizable, add_explicit_highlights_to_spec
 from natural_pdf.core.selector_utils import execute_parsed_selector
 from natural_pdf.deskew import run_deskew_apply, run_deskew_detect
@@ -326,7 +327,9 @@ class Page(
         resolved_context = context or getattr(parent, "_context", PDFContext.with_defaults())
         self._init_service_host(resolved_context)
 
-        self._page = page
+        # Element coordinates start at the visible area's top-left, so they
+        # line up with render() output and page.width/height.
+        self._page = visible_plumber_page(page)
         self._parent = parent
         self._index = index
         self._load_text = load_text
@@ -637,8 +640,8 @@ class Page(
     def _bounds(self) -> Tuple[float, float, float, float]:
         """Page bounds in element coordinates.
 
-        Usually ``(0, 0, width, height)``. A MediaBox with a non-zero origin
-        moves the origin, possibly to negative x or y.
+        ``(0, 0, width, height)``: the visible page. Derived pages (rotated
+        Region views) report their own pdfplumber bbox.
         """
         bbox = getattr(self._page, "bbox", None)
         if bbox is None:
@@ -1899,7 +1902,9 @@ class Page(
     ) -> ExtractedText:
         """Acquire and render this page's untransformed spatial text."""
 
-        full_page = Region(self, self._bounds)
+        # The MediaBox, not just the visible page: text drawn outside the
+        # CropBox is kept.
+        full_page = Region(self, PageFrame.content_bounds(self))
         with self._exclusion_evaluation_scope():
             spatial_input = full_page._spatial_text_input(
                 apply_exclusions=apply_exclusions,

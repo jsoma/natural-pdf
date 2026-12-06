@@ -2,20 +2,27 @@
 
 Natural PDF works in three coordinate spaces:
 
-* **Element space**: pdfplumber coordinates ``(x0, top, x1, bottom)``. The y
-  axis points down and ``/Rotate`` is already applied. The origin follows the
-  MediaBox, so a page's bounds can start at a non-zero or negative point.
+* **Element space**: ``(x0, top, x1, bottom)`` with the y axis pointing down,
+  ``/Rotate`` applied and the origin at the top-left of the visible area
+  (the CropBox clipped to the MediaBox). ``page.width`` and ``page.height``
+  are the visible size. Objects that lie partly or wholly outside the visible
+  area keep their position, so their coordinates can be negative or exceed
+  the page size.
 * **Image space**: pixels of a rendered page. A render covers the visible area
-  (CropBox clipped to the MediaBox) with ``/Rotate`` applied, which is what
-  pdfium and ``pdfplumber.Page.to_image`` produce.
+  with ``/Rotate`` applied, which is what pdfium and
+  ``pdfplumber.Page.to_image`` produce, so a full-page render's pixels are
+  element coordinates times ``resolution / 72``.
 * **User space**: the PDF's own unrotated coordinates (y axis up). Exporters
   write in this space.
 
-:class:`PageFrame` holds the mapping between them for one page.
+:func:`visible_plumber_page` builds the pdfplumber page that puts elements in
+element space; :class:`PageFrame` holds the mapping between the three spaces
+for one page.
 """
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass
 from typing import Any, Optional, Sequence, Tuple
 
@@ -42,6 +49,70 @@ def _intersect(a: Bounds, b: Bounds) -> Optional[Bounds]:
     if x1 <= x0 or y1 <= y0:
         return None
     return (x0, y0, x1, y1)
+
+
+# Set on a pdfminer page object cloned by visible_plumber_page(): the visible
+# area and the file's MediaBox, both in user space.
+_VISIBLE_RECT_ATTR = "_npdf_visible_rect"
+_MEDIA_RECT_ATTR = "_npdf_media_rect"
+
+
+def visible_plumber_page(page: Any) -> Any:
+    """Return a pdfplumber page whose coordinates start at the visible area.
+
+    pdfplumber places objects relative to the MediaBox, so on a page with a
+    CropBox, or a MediaBox that does not start at (0, 0), element coordinates
+    and ``page.width``/``page.height`` disagree with what a render shows. This
+    rebuilds the page from a copy of its pdfminer page object whose MediaBox
+    is the visible rectangle (CropBox clipped to MediaBox): pdfminer builds
+    its device transform from that box and ``/Rotate``, so every char, rect,
+    line, curve and image comes out relative to the visible top-left. Nothing
+    is parsed here, and no object is dropped: content outside the visible
+    area keeps coordinates outside ``(0, 0, width, height)``.
+
+    The copy's ``attrs`` carry a synthetic ``MediaBox`` ``[0, 0, w, h]`` and no
+    other page boxes, because pdfplumber reads its boxes from ``attrs`` and
+    would otherwise shift objects back by the MediaBox origin. pdfplumber's
+    ``annots`` and ``hyperlinks`` on the returned page still use the file's
+    coordinates; natural-pdf does not read them.
+
+    Pages that are already visible copies (for example a ``Page.rotate()``
+    view), cropped pdfplumber pages and objects without a pdfminer page are
+    returned unchanged.
+    """
+    page_obj = getattr(page, "page_obj", None)
+    attrs = getattr(page_obj, "attrs", None)
+    if (
+        not isinstance(attrs, dict)
+        or "MediaBox" not in attrs
+        or getattr(page_obj, _VISIBLE_RECT_ATTR, None) is not None
+        or not getattr(page, "is_original", True)
+    ):
+        return page
+
+    import pdfplumber
+    from pdfplumber.utils import resolve_all
+
+    media = _rect(resolve_all(attrs["MediaBox"]))
+    raw_crop = resolve_all(attrs.get("CropBox"))
+    visible = (_intersect(_rect(raw_crop), media) if raw_crop is not None else None) or media
+
+    clone = copy.copy(page_obj)
+    clone_attrs = dict(attrs)
+    clone_attrs["MediaBox"] = [0, 0, visible[2] - visible[0], visible[3] - visible[1]]
+    for key in ("CropBox", "TrimBox", "BleedBox", "ArtBox"):
+        clone_attrs.pop(key, None)
+    clone.attrs = clone_attrs
+    clone.mediabox = list(visible)
+    clone.cropbox = list(visible)
+    setattr(clone, _VISIBLE_RECT_ATTR, visible)
+    setattr(clone, _MEDIA_RECT_ATTR, media)
+    return pdfplumber.page.Page(
+        page.pdf,
+        clone,
+        page_number=page.page_number,
+        initial_doctop=page.initial_doctop,
+    )
 
 
 @dataclass(frozen=True)
@@ -99,6 +170,16 @@ class PageFrame:
         page_obj = getattr(plumber_page, "page_obj", None)
         attrs = getattr(page_obj, "attrs", None)
         mediabox = getattr(plumber_page, "mediabox", None)
+        visible_rect = getattr(page_obj, _VISIBLE_RECT_ATTR, None)
+        if visible_rect is not None and mediabox is not None:
+            # A visible_plumber_page() copy: its attrs boxes are synthetic.
+            return cls.from_boxes(
+                visible_rect,
+                None,
+                int(getattr(plumber_page, "rotation", 0) or 0),
+                element_mediabox=mediabox,
+                bounds=bounds,
+            )
         if isinstance(attrs, dict) and "MediaBox" in attrs and mediabox is not None:
             from pdfplumber.utils import resolve_all
 
@@ -114,6 +195,23 @@ class PageFrame:
         # Derived pages (for example a rotated Region view) carry no PDF boxes:
         # their render covers their own bounds.
         return cls(0, (0.0, 0.0), bounds, bounds)
+
+    @classmethod
+    def content_bounds(cls, page: Any) -> Bounds:
+        """Element-space box of everything the page's content can place.
+
+        This is the file's MediaBox, which reaches past the visible page on a
+        page with a CropBox. Page-wide text extraction reads this box so that
+        content outside the CropBox is still extracted.
+        """
+        plumber_page = getattr(page, "_page", page)
+        frame = cls.for_page(page)
+        media = getattr(getattr(plumber_page, "page_obj", None), _MEDIA_RECT_ATTR, None)
+        if media is None:
+            return frame.bounds
+        x0, top, x1, bottom = frame.from_user(media)
+        b = frame.bounds
+        return (min(x0, b[0]), min(top, b[1]), max(x1, b[2]), max(bottom, b[3]))
 
     # -- element <-> PDF user space -------------------------------------
 
@@ -186,4 +284,4 @@ class PageFrame:
         )
 
 
-__all__ = ["Bounds", "PageFrame"]
+__all__ = ["Bounds", "PageFrame", "visible_plumber_page"]

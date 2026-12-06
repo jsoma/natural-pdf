@@ -1,5 +1,9 @@
 """Page geometry on CropBox, offset-MediaBox, negative-origin and rotated pages.
 
+Element coordinates are in the visible frame: the origin is the top-left of
+the visible area (CropBox clipped to MediaBox, after ``/Rotate``) and
+``page.width``/``page.height`` are its size, so they match ``render()``.
+
 The test PDFs are built at session start from ``pdfs/01-practice.pdf`` by
 ``tests/fixtures/page_frame/make_fixtures.py``: page 1 with one page-box or
 ``/Rotate`` change. Their content is identical, so a render or crop of a
@@ -24,6 +28,8 @@ from tests.fixtures.page_frame import make_fixtures  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 ORIGINAL = ROOT / "pdfs" / "01-practice.pdf"
 ARABIC = ROOT / "pdfs" / "arabic.pdf"
+TINY_OCR = ROOT / "pdfs" / "tiny-ocr.pdf"
+PAK = ROOT / "pdfs" / "pak-ks-expenses.pdf"
 
 PAGE_W, PAGE_H = 612.0, 792.0
 
@@ -32,10 +38,14 @@ ROTATED_VARIANTS = ["rotate90", "rotate180", "rotate270", "cropbox_rotate90"]
 ALL_VARIANTS = BOX_VARIANTS + ROTATED_VARIANTS
 
 # Element-space translation of each box variant relative to the original page.
-SHIFT = {"cropbox": (0.0, 0.0), "mediabox_offset": (0.0, 100.0), "negative_origin": (0.0, 20.0)}
+# cropbox: CropBox [50, 100, 562, 742] starts 50 pt in and 50 pt down.
+# mediabox_offset: MediaBox [0, -100, 612, 792] keeps the top edge at y=792.
+# negative_origin: MediaBox [-50, -20, 600, 792] starts 50 pt left of x=0.
+SHIFT = {"cropbox": (-50.0, -50.0), "mediabox_offset": (0.0, 0.0), "negative_origin": (50.0, 0.0)}
 ROTATION = {"rotate90": 90, "rotate180": 180, "rotate270": 270, "cropbox_rotate90": 90}
-# Top-left of the rendered (visible) area in element space.
-VISIBLE_ORIGIN = {
+# Top-left of the visible area in the raw pdfplumber page's coordinates, which
+# start at the MediaBox. Element space starts here.
+RAW_VISIBLE_ORIGIN = {
     "cropbox": (50.0, 50.0),
     "mediabox_offset": (0.0, 100.0),
     "negative_origin": (-50.0, 20.0),
@@ -45,6 +55,8 @@ VISIBLE_ORIGIN = {
     # CropBox [50, 100, 562, 742] seen with /Rotate 90.
     "cropbox_rotate90": (100.0, 50.0),
 }
+# Variants whose visible area does not start at the raw MediaBox origin.
+SHIFTED_VARIANTS = ["cropbox", "mediabox_offset", "negative_origin", "cropbox_rotate90"]
 # A line of body text that lies inside the CropBox of every variant.
 LINE = "Worst of any"
 
@@ -71,10 +83,13 @@ def _map_bbox(bbox, variant):
         return (x0 + dx, top + dy, x1 + dx, bottom + dy)
     rotation = ROTATION[variant]
     if rotation == 90:
-        return (PAGE_H - bottom, x0, PAGE_H - top, x1)
-    if rotation == 180:
-        return (PAGE_W - x1, PAGE_H - bottom, PAGE_W - x0, PAGE_H - top)
-    return (top, PAGE_W - x1, bottom, PAGE_W - x0)
+        rotated = (PAGE_H - bottom, x0, PAGE_H - top, x1)
+    elif rotation == 180:
+        rotated = (PAGE_W - x1, PAGE_H - bottom, PAGE_W - x0, PAGE_H - top)
+    else:
+        rotated = (top, PAGE_W - x1, bottom, PAGE_W - x0)
+    ox, oy = RAW_VISIBLE_ORIGIN[variant]
+    return (rotated[0] - ox, rotated[1] - oy, rotated[2] - ox, rotated[3] - oy)
 
 
 def _rotate_image(image, rotation):
@@ -138,6 +153,111 @@ def test_arabic_cropbox_highlights_land_on_ink():
     assert _highlight_ink_coverage(page) > 0.75
 
 
+# -- visible frame -------------------------------------------------------
+
+
+def _open_page(name):
+    """Page 1 of a fixture variant, or page 1 of a file in pdfs/."""
+    if name in _VARIANT_PATHS or name == "original":
+        return _open(name).pages[0]
+    return PDF(str(ROOT / "pdfs" / name)).pages[0]
+
+
+def _box_mask(shape, bboxes):
+    """Mask of 72 dpi pixels inside any element bbox, drawn with no offset."""
+    mask = np.zeros(shape, dtype=bool)
+    h, w = shape
+    for x0, top, x1, bottom in bboxes:
+        c0, r0 = max(0, int(np.floor(x0))), max(0, int(np.floor(top)))
+        c1, r1 = min(w, int(np.ceil(x1))), min(h, int(np.ceil(bottom)))
+        if c1 > c0 and r1 > r0:
+            mask[r0:r1, c0:c1] = True
+    return mask
+
+
+@pytest.mark.parametrize("name", ["cropbox", "cropbox_rotate90", "arabic.pdf", "tiny-ocr.pdf"])
+def test_page_size_matches_render(name):
+    page = _open_page(name)
+    width, height = page.render(resolution=72).size
+    assert abs(width - page.width) <= 1 and abs(height - page.height) <= 1, (
+        (width, height),
+        (page.width, page.height),
+    )
+
+
+@pytest.mark.parametrize("name", SHIFTED_VARIANTS + ["arabic.pdf"])
+def test_naive_overlay_lands_on_ink(name):
+    # Char boxes drawn straight onto render() output, with no offset, cover
+    # the page's dark pixels. The unmodified page reaches about 0.84; table
+    # rules are ink with no char box.
+    page = _open_page(name)
+    ink = _gray(page.render(resolution=72)) < 128
+    covered = _box_mask(ink.shape, [c.bbox for c in page.chars])
+    assert covered[ink].mean() > 0.75
+
+
+@pytest.mark.parametrize("name", ["pak-ks-expenses.pdf", "arabic.pdf", "cropbox_rotate90"])
+def test_naive_overlay_matches_show(name):
+    # Word boxes drawn with no offset mark the same pixels show() highlights.
+    page = _open_page(name)
+    plain = np.asarray(page.render(resolution=72).convert("RGB")).astype(int)
+    words = page.find_all("text")
+    shown = words.show(resolution=72, labels=False)
+    shown = np.asarray(shown.convert("RGB"))[: plain.shape[0], : plain.shape[1]].astype(int)
+    changed = np.abs(shown - plain).max(axis=2) > 10
+    naive = _box_mask(changed.shape, [w.bbox for w in words])
+    iou = (changed & naive).sum() / (changed | naive).sum()
+    assert iou > 0.5, iou
+
+
+def _pts(obj):
+    return [coord for point in obj.get("pts") or [] for coord in point]
+
+
+@pytest.mark.parametrize("variant", SHIFTED_VARIANTS)
+def test_visible_page_matches_raw_page(variant):
+    # Pins the pdfminer and pdfplumber behaviour the visible frame relies on:
+    # every object equals the raw pdfplumber object minus the visible origin.
+    ox, oy = RAW_VISIBLE_ORIGIN[variant]
+    page = _open(variant).pages[0]
+    with pdfplumber.open(_VARIANT_PATHS[variant]) as raw_pdf:
+        raw = raw_pdf.pages[0]
+        assert page.width == pytest.approx(raw.cropbox[2] - raw.cropbox[0])
+        assert page.height == pytest.approx(raw.cropbox[3] - raw.cropbox[1])
+        for kind in ("chars", "rects", "lines", "curves"):
+            ours, theirs = getattr(page._page, kind), getattr(raw, kind)
+            assert len(ours) == len(theirs) and (kind != "chars" or ours)
+            for a, b in zip(ours, theirs):
+                assert a.get("text") == b.get("text")
+                assert (a["x0"], a["top"], a["x1"], a["bottom"], a["doctop"]) == pytest.approx(
+                    (b["x0"] - ox, b["top"] - oy, b["x1"] - ox, b["bottom"] - oy, b["doctop"] - oy),
+                    abs=1e-6,
+                )
+                shift = [ox, oy] * (len(_pts(b)) // 2)
+                assert _pts(a) == pytest.approx([v - d for v, d in zip(_pts(b), shift)], abs=1e-6)
+        ours_chars = page.find_all("text").extract_each_text()
+        assert LINE in " ".join(ours_chars)
+
+
+def test_content_outside_cropbox_is_kept_outside_the_page():
+    page = _open("cropbox_hidden_text").pages[0]
+    assert (page.width, page.height) == (512, 642)
+
+    below = page.find('text:contains("HiddenBelow")')
+    left = page.find('text:contains("HidLeft")')
+    assert below is not None and left is not None
+    # The baseline at user y=60 is 40 pt under the CropBox's bottom edge
+    # (user y=100); the box bottom adds the font's descent.
+    assert below.top > page.height
+    assert below.bottom == pytest.approx(642 + 40, abs=3)
+    # User x=5 is 45 pt left of the CropBox's left edge (user x=50).
+    assert left.x1 < 0
+    assert left.x0 == pytest.approx(-45, abs=0.01)
+
+    text = page.extract_text()
+    assert "HiddenBelow" in text and "HidLeft" in text
+
+
 # -- crops ---------------------------------------------------------------
 
 
@@ -157,11 +277,8 @@ def test_rotated_region_crop_matches_full_render(variant):
     # so compare against the same page's full render, cut at the expected spot.
     bbox = _map_bbox(_line_bbox(), variant)
     page = _open(variant).pages[0]
-    ox, oy = VISIBLE_ORIGIN[variant]
     full = page.render(resolution=72)
-    expected = full.crop(
-        (int(bbox[0] - ox), int(bbox[1] - oy), int(bbox[2] - ox), int(bbox[3] - oy))
-    )
+    expected = full.crop(tuple(int(v) for v in bbox))
 
     _assert_same_pixels(page.create_region(*bbox).render(resolution=72, crop=True), expected)
 
@@ -215,23 +332,24 @@ def test_crop_render_of_rotated_view_matches_full_render():
 # -- negative origin -----------------------------------------------------
 
 
-def test_page_text_keeps_words_at_negative_x():
+def test_page_text_keeps_words_near_negative_mediabox_origin():
     page = _open("negative_origin").pages[0]
     word = page.find('text:contains("NegXText")')
-    assert word is not None and word.x0 < 0
+    # Drawn at user x=-45 on a MediaBox that starts at x=-50.
+    assert word is not None and word.x0 == pytest.approx(5, abs=0.01)
 
     assert "NegXText" in page.extract_text()
     assert "NegXText" in page.extract_text(layout=True)
 
 
-def test_region_at_negative_x_extracts_text():
+def test_region_on_negative_origin_page_extracts_text():
     page = _open("negative_origin").pages[0]
 
-    # NegXText spans x -45..17 on the line at top 401.
-    assert Region(page, (-50, 400, 18, 416)).extract_text() == "NegXText"
-    assert page.region(-50, 400, 18, 416).bbox == (-50, 400, 18, 416)
-    assert page.region(-50, 400, 18, 416).extract_text() == "NegXText"
-    assert page.to_region().bbox == (-50, 20, 600, 832)
+    # NegXText spans x 5..67 on the line at top 381.
+    assert Region(page, (0, 380, 68, 396)).extract_text() == "NegXText"
+    assert page.region(0, 380, 68, 396).bbox == (0, 380, 68, 396)
+    assert page.region(0, 380, 68, 396).extract_text() == "NegXText"
+    assert page.to_region().bbox == (0, 0, 650, 812)
 
 
 def test_negative_x_word_expands_and_crops_past_zero():
@@ -359,8 +477,8 @@ def test_region_pdf_export_keeps_view_rotation(whole_page, tmp_path):
 
 def test_region_pdf_export_outside_visible_area_raises(tmp_path):
     page = _open("cropbox").pages[0]
-    # Above the CropBox's top edge (element top 50).
-    region = page.create_region(100, 10, 200, 40)
+    # Above the CropBox's top edge (element top 0).
+    region = page.create_region(100, -40, 200, -10)
     with pytest.raises(ValueError, match="Invalid crop bounds"):
         region.render(resolution=72, crop=True)
     with pytest.raises(ValueError, match="Invalid crop bounds"):
@@ -398,8 +516,8 @@ def test_searchable_pdf_text_layer_matches_ocr_words(variant, tmp_path):
     out = tmp_path / "searchable.pdf"
     page.save_searchable(str(out), dpi=72)
 
-    # The output page is the rendered (visible) area at 72 dpi.
-    ox, oy = VISIBLE_ORIGIN[variant]
+    # The output page is the rendered (visible) area at 72 dpi, which is
+    # element space.
     offsets = []
     with pdfplumber.open(out) as searchable:
         for word in searchable.pages[0].extract_words():
@@ -407,7 +525,7 @@ def test_searchable_pdf_text_layer_matches_ocr_words(variant, tmp_path):
             if not matches or len(matches) > 1:
                 continue
             element = matches[0]
-            offsets.append((word["x0"] - (element.x0 - ox), word["top"] - (element.top - oy)))
+            offsets.append((word["x0"] - element.x0, word["top"] - element.top))
     assert len(offsets) >= 5
     dx = float(np.median([o[0] for o in offsets]))
     dy = float(np.median([o[1] for o in offsets]))

@@ -15,6 +15,19 @@
   `"highlight"` explicitly to keep splitting words on those decorations. Pass
   `font_attrs=[]` to split only at spaces and spatial gaps; character-level
   decoration flags are still populated either way.
+- On pages with a CropBox, or a MediaBox that does not start at (0, 0), element
+  coordinates now start at the top-left of the visible page (the CropBox
+  clipped to the MediaBox, after `/Rotate`), and `page.width`/`page.height` are
+  the visible size, which is the size of `page.render(resolution=72)`. A bbox
+  drawn straight onto `render()` output, scaled by `resolution / 72`, now lands
+  on its ink. Hard-coded coordinates for these pages move by the visible
+  origin: on `pdfs/arabic.pdf` (CropBox `[27, 18, 454.89, 671.315]`) every x
+  is 27 pt smaller and every y 9 pt smaller, and the page is 427.89 x 653.315
+  instead of 481.89 x 680.315. `page.region()`, `to_region()`, `expand()` and
+  crops clamp to `(0, 0, width, height)`. Content drawn outside the CropBox
+  is kept, with coordinates outside the page (negative, or past `width` or
+  `height`), and `page.extract_text()` still includes it. Pages without a
+  CropBox whose MediaBox starts at (0, 0) are unchanged.
 
 ### Fixes
 
@@ -27,14 +40,15 @@
   `skip_repeating_headers=False`. Flow tables handle empty and header-only segments,
   and negative DataFrame header indices remove the selected row exactly once.
 
-- Pages with a CropBox, a MediaBox that does not start at (0, 0), or a
-  `/Rotate` now use one coordinate frame (`natural_pdf.core.page_frame.PageFrame`)
-  for OCR placement, highlights, `show()`/`render()`, crops, `page.rotate()`
-  and the region-PDF and searchable-PDF exporters. Before this, OCR text,
-  highlights and crops on such pages landed in the wrong place: on
-  `pdfs/arabic.pdf` (CropBox `[27, 18, 454.89, 671.315]`) every highlight
-  was about 27 pt right and 9 pt low, and on a MediaBox shifted 100 pt down
-  OCR words sat 100 pt above their ink.
+- On pages with a CropBox, a MediaBox that does not start at (0, 0), or a
+  `/Rotate`, OCR placement, highlights, `show()`/`render()`, crops,
+  `page.rotate()`, the region-PDF and searchable-PDF exporters, and code that
+  maps `render()` pixels back with `page.width` (layout, checkbox and
+  form-cell detection, `detect_lines()`, correction-task packages) now use
+  the page's element coordinates (see Breaking changes). Before this, OCR
+  text, highlights and crops on such pages landed in the wrong place: on
+  `pdfs/arabic.pdf` every highlight was about 27 pt right and 9 pt low, and
+  on a MediaBox shifted 100 pt down OCR words sat 100 pt above their ink.
 - `page.rotate(90)` on a page that already has `/Rotate 90` now gives a
   180-degree view. It used to replace the page's rotation, so the text
   and the rendered image disagreed. Crop renders of a rotated view are
@@ -47,11 +61,9 @@
   the CropBox raises `ValueError` as rendering does, and a region from a
   `page.rotate()` view keeps that rotation. The searchable-PDF text layer
   lines up with the page image on cropped pages.
-- On a page whose MediaBox starts at negative x or y, `page.extract_text()`
-  keeps text left of x=0, `Region(...)` with negative coordinates no longer
-  raises `bbox[0] must be nonnegative`, and `page.region()`, `to_region()`,
-  `expand()` and crops clamp to the page's real bounds instead of
-  `(0, 0, width, height)`.
+- `Region(...)` with negative coordinates no longer raises
+  `bbox[0] must be nonnegative`, so text drawn left of or above the visible
+  page can be selected and extracted.
 - OCR on a region that extends past the page's CropBox only covers the
   visible part, and the OCR words are placed there.
 - Hosted LLM/VLM calls (layout, checkbox detection, and structured extraction)

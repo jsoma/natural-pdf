@@ -96,6 +96,26 @@ def cropbox_rotate90(path: PathLike) -> Path:
     return _variant(path, CropBox=[50, 100, 562, 742], Rotate=90)
 
 
+def cropbox_hidden_text(path: PathLike) -> Path:
+    """The cropbox() inset plus two words drawn wholly outside the CropBox.
+
+    HiddenBelow sits under the CropBox's bottom edge (user y=60) and HidLeft
+    left of its left edge (user x=5..about 35).
+    """
+    with pikepdf.open(SOURCE) as pdf:
+        del pdf.pages[1:]
+        page = pdf.pages[0]
+        page.obj[pikepdf.Name.CropBox] = pikepdf.Array([50, 100, 562, 742])
+        _add_text(
+            pdf,
+            page,
+            "BT /FNPF 12 Tf 1 0 0 1 200 60 Tm (HiddenBelow) Tj ET\n"
+            "BT /FNPF 8 Tf 1 0 0 1 5 400 Tm (HidLeft) Tj ET\n",
+        )
+        pdf.save(path, deterministic_id=True)
+    return Path(path)
+
+
 def vertical_text(path: PathLike) -> Path:
     """One Letter page with a horizontal line and two vertical lines of text."""
     pdf = pikepdf.new()
@@ -121,6 +141,7 @@ VARIANTS: Dict[str, Callable[[PathLike], Path]] = {
     "rotate180": rotate180,
     "rotate270": rotate270,
     "cropbox_rotate90": cropbox_rotate90,
+    "cropbox_hidden_text": cropbox_hidden_text,
     "vertical_text": vertical_text,
 }
 
