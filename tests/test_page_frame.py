@@ -546,3 +546,27 @@ def test_region_layout_text_measures_from_the_region_origin_once():
     assert at_zero and len(at_zero) == len(at_ten)
     # pdfplumber's default x_density is 7.25pt per column, so 10pt is one column.
     assert [a - b for a, b in zip(at_zero, at_ten)] == [1] * len(at_zero)
+
+
+def test_default_ocr_keeps_text_outside_the_cropbox():
+    """Full-page OCR replaces text centred on the visible page; text outside survives."""
+    pytest.importorskip("rapidocr")
+    page = _open("cropbox_hidden_text").pages[0]
+
+    def centred_inside(w):
+        cx, cy = (w.x0 + w.x1) / 2, (w.top + w.bottom) / 2
+        return 0 <= cx <= page.width and 0 <= cy <= page.height
+
+    before = page.find_all("text")
+    hidden = sorted(w.text for w in before if not centred_inside(w))
+    assert {"HidLeft", "HiddenBelow"} <= set(hidden)
+    assert any(centred_inside(w) for w in before)
+
+    for _ in range(2):
+        page.apply_ocr(engine="rapidocr")
+        words = page.find_all("text")
+        native = [w for w in words if getattr(w, "source", None) != "ocr"]
+        assert sorted(w.text for w in native) == hidden
+        assert any(getattr(w, "source", None) == "ocr" for w in words)
+        text = page.extract_text()
+        assert "HidLeft" in text and "HiddenBelow" in text

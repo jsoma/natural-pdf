@@ -762,7 +762,9 @@ class OCRService:
                     can_refresh_detection = False
                     can_replace = False
                 elif destructive or not strict:
-                    logger.debug("Failed to validate OCR payload before replacement.", exc_info=True)
+                    logger.debug(
+                        "Failed to validate OCR payload before replacement.", exc_info=True
+                    )
                     can_refresh_detection = False
                     can_replace = False
                 else:
@@ -945,6 +947,13 @@ class OCRService:
 
         if replace == "none":
             return 0, 0, 0
+
+        if bbox is None:
+            # A whole-page run only recognizes the visible page, so it only
+            # replaces text there; text outside the CropBox survives.
+            visible = getattr(host, "_bounds", None)
+            if isinstance(visible, tuple) and len(visible) == 4:
+                bbox = cast(Tuple[float, float, float, float], visible)
 
         mgr = host._ocr_element_manager()
         sources = None if replace == "all" else {"ocr"}
