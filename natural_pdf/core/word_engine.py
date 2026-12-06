@@ -557,6 +557,19 @@ def _expand_char_text(text: str) -> str:
     return LIGATURES.get(text, text)
 
 
+def _is_neutral_number_run(text: str) -> bool:
+    """Digits and neutral marks split by a space, with no letters (e.g. ``- 3``).
+
+    In a right-to-left line such a segment is still in visual order, so an item
+    number reads ``- 3`` instead of ``3 -`` unless it is converted too.
+    """
+    return (
+        " " in text
+        and any(ch.isdigit() for ch in text)
+        and not any(unicodedata.bidirectional(ch) in ("L", "R", "AL") for ch in text)
+    )
+
+
 def _reorder_line_segments_bidi(
     segments: List[Dict[str, Any]],
 ) -> Tuple[List[Dict[str, Any]], str]:
@@ -1150,7 +1163,9 @@ class WordEngine:
                     word_element._layout_text_cache = None
 
                     seg_text = seg["text"]
-                    if not seg_text.isascii() and _has_rtl(seg_text):
+                    if (not seg_text.isascii() and _has_rtl(seg_text)) or (
+                        base_dir == "R" and _is_neutral_number_run(seg_text)
+                    ):
                         try:
                             from bidi.algorithm import get_display  # type: ignore
 

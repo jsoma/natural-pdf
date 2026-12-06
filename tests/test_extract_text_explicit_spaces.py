@@ -214,9 +214,7 @@ class TestCIADocExplicitSpaces:
 
             assert glued_plain == []
             assert glued_layout == []
-            # Plain text merges engine lines that share a row; on one page that
-            # pulls 1-4 pt scan-noise glyphs into the stamp's row.
-            assert exact_plain == 22
+            assert exact_plain == 23
             assert exact_layout == 23
             # Plain text no longer interleaves overlapping scan-noise lines
             # letter by letter, which accounted for about 430 of the spaces.
@@ -362,6 +360,7 @@ class TestGeneratedSpacesRealPDFs:
             # leaves this footnote marker's brackets reversed.
             assert "סך כל ההוצאה לצריכה סופית לנפש(2)" in plain
             assert "סך כל ההוצאה לצריכה סופית לנפש)2(" in laid_out
+            assert "להתפתחות המשק, 31.12.14" in plain
             for text in (plain, laid_out):
                 assert "סך הכל" in text
                 assert "תוצר מקומי גולמי" in text

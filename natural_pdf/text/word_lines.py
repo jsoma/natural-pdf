@@ -5,11 +5,19 @@ grouped them, instead of re-clustering their characters by position:
 
 1. Words are grouped by the engine's ``_line_id``; words without one (OCR
    words, alt text, hand-built words) are grouped by vertical overlap.
-2. Lines that share a visual row are merged, so a superscript or a style
-   change that started a new engine line stays in its row.
-3. Rows run top to bottom. A single engine line keeps the engine's word order,
-   which is already logical for right-to-left text; a merged row is ordered by
-   x (right to left when it holds RTL text).
+2. Lines that share a visual row are merged, so a superscript, a style change
+   that started a new engine line, or a label beside its value stays in its
+   row. Two lines share a row when they overlap vertically by more than half
+   the smaller height or, if they don't overlap in x, when their tops are
+   within 5 pt or their centres within 0.6x the smaller height. A row never
+   holds two lines that overlap in x without overlapping each other by more
+   than half, and a tall item (a big title or redaction label) joins only the
+   row it lines up with best, so it can't bridge two stacked lines.
+3. Rows run top to bottom by centre. A single engine line keeps the engine's
+   word order, which is already logical for right-to-left text; a merged row
+   is ordered by x (right to left when it holds RTL text). A phrase with a
+   superscript inside its x range is split at its spaces first, so the mark
+   lands after the letters it follows.
 4. A space separates two words only where the character splitter used by
    ``layout=True`` would also split them: boundary whitespace, a gap wider than
    ``x_tolerance``, x running backwards, or a jump in ``top`` beyond
@@ -430,36 +438,164 @@ def _sort_by_x(members: List[_Item]) -> List[_Item]:
     return sorted(members, key=lambda it: it.x0)
 
 
+class _Line:
+    """An engine line (or fallback cluster) with its box."""
+
+    __slots__ = ("items", "top", "bottom", "x0", "x1", "centre", "height")
+
+    def __init__(self, items: List[_Item]) -> None:
+        self.items = items
+        self.top = min(it.top for it in items)
+        self.bottom = max(it.bottom for it in items)
+        self.x0 = min(it.x0 for it in items)
+        self.x1 = max(it.x1 for it in items)
+        self.centre = (self.top + self.bottom) / 2
+        self.height = max(self.bottom - self.top, 1e-6)
+
+
+def _overlaps_half_lines(a: _Line, b: _Line) -> bool:
+    overlap = min(a.bottom, b.bottom) - max(a.top, b.top)
+    return overlap > 0.5 * min(a.height, b.height)
+
+
+def _row_fit(members: Sequence[_Line], line: _Line) -> Optional[float]:
+    """How well ``line`` lines up with a row: a centre distance, or None if it can't join.
+
+    A line that overlaps a member in x must overlap it vertically by more than
+    half; two stacked lines never share a row. A line beside a member (no x
+    overlap) also fits when their tops are within 5 pt or their centres within
+    0.6x the smaller height, so a label and a value on offset baselines join.
+    """
+
+    best: Optional[float] = None
+    for member in members:
+        beside = min(member.x1, line.x1) <= max(member.x0, line.x0)
+        if _overlaps_half_lines(member, line):
+            fits = True
+        elif not beside:
+            return None
+        else:
+            fits = abs(member.top - line.top) <= 5.0 or abs(
+                member.centre - line.centre
+            ) <= 0.6 * min(member.height, line.height)
+        if fits:
+            distance = abs(member.centre - line.centre)
+            if best is None or distance < best:
+                best = distance
+    return best
+
+
+def _split_at_spaces(item: _Item) -> List[_Item]:
+    """Split a phrase at its internal spaces so a merged row can sort the parts by x."""
+
+    if item.rtl or not any(char is None and text == " " for text, char in item.tokens):
+        return [item]
+    groups: List[List[Token]] = []
+    current: List[Token] = []
+    for token in item.tokens:
+        if token[1] is None and token[0] == " ":
+            if current:
+                groups.append(current)
+            current = []
+        else:
+            current.append(token)
+    if current:
+        groups.append(current)
+    parts: List[_Item] = []
+    for index, group in enumerate(groups):
+        chars = [char for _, char in group if char is not None]
+        if not chars:
+            return [item]
+        parts.append(
+            _Item(
+                group,
+                _bbox_of(chars),
+                size=item.size,
+                line_id=item.line_id,
+                order=item.order,
+                angle=item.angle,
+                ws_left=item.ws_left if index == 0 else True,
+                ws_right=item.ws_right if index == len(groups) - 1 else True,
+                edge_chars=chars,
+                text="".join(text for text, _ in group),
+                ws_x0s=item.ws_x0s if index == 0 else (),
+            )
+        )
+    # The word's own spaces sit between its parts.
+    parts[0].ws_x0s = tuple(parts[0].ws_x0s) + tuple(
+        (a.x1 + b.x0) / 2 for a, b in zip(parts, parts[1:])
+    )
+    return parts
+
+
+def _split_around_marks(row_lines: Sequence[_Line]) -> List[_Item]:
+    """The row's words, with a phrase split at its spaces only around a short mark.
+
+    A mark is a word of at most three glyphs from another line, such as a
+    superscript. A phrase whose x range holds a mark's centre is split, so the
+    mark sorts in after the part it follows. Other phrases stay whole, so two
+    overlapping full lines don't interleave word by word.
+    """
+
+    marks = [
+        ((item.x0 + item.x1) / 2, ln)
+        for ln in row_lines
+        for item in ln.items
+        if sum(1 for _, char in item.tokens if char is not None) <= 3
+    ]
+    words: List[_Item] = []
+    for ln in row_lines:
+        for item in ln.items:
+            if any(owner is not ln and item.x0 < cx < item.x1 for cx, owner in marks):
+                words.extend(_split_at_spaces(item))
+            else:
+                words.append(item)
+    return words
+
+
 def _merge_rows(lines: List[List[_Item]]) -> List[Tuple[List[_Item], bool]]:
     """Merge horizontal lines that share a visual row; keep rotated lines apart.
 
+    Lines are placed shortest first, each into the existing row it fits best
+    (see ``_row_fit``), so a tall item joins a row instead of founding one that
+    spans several. Rows sort by the centre of the line that founded them.
     Returns ``(words, merged)`` per row, top to bottom.
     """
 
-    horizontal: List[Tuple[float, float, List[_Item]]] = []
-    rows: List[Tuple[float, List[_Item], bool]] = []
-    for line in lines:
-        top = min(it.top for it in line)
-        if line[0].angle == 0.0:
-            horizontal.append((top, max(it.bottom for it in line), line))
+    rows: List[List[Any]] = []  # [sort key, lines, top, bottom]
+    rotated: List[Tuple[float, List[_Item]]] = []
+    horizontal: List[_Line] = []
+    for items in lines:
+        line = _Line(items)
+        if items[0].angle == 0.0:
+            horizontal.append(line)
         else:
-            rows.append((top, line, False))
-    horizontal.sort(key=lambda entry: entry[0])
+            rotated.append((line.centre, items))
 
-    current: Optional[List[Any]] = None  # [top, bottom, members, merged]
-    merged_rows: List[List[Any]] = []
-    for top, bottom, line in horizontal:
-        if current is not None and _overlaps_half(current[0], current[1], top, bottom):
-            current[2].extend(line)
-            current[1] = max(current[1], bottom)
-            current[3] = True
+    for line in sorted(horizontal, key=lambda ln: (ln.height, ln.top)):
+        best_row: Optional[List[Any]] = None
+        best_fit: Optional[float] = None
+        for row in rows:
+            if row[2] - line.bottom > 5.0 or line.top - row[3] > 5.0:
+                continue
+            fit = _row_fit(row[1], line)
+            if fit is not None and (best_fit is None or fit < best_fit):
+                best_row, best_fit = row, fit
+        if best_row is None:
+            rows.append([line.centre, [line], line.top, line.bottom])
+        else:
+            best_row[1].append(line)
+            best_row[2] = min(best_row[2], line.top)
+            best_row[3] = max(best_row[3], line.bottom)
+
+    out: List[Tuple[float, List[_Item], bool]] = [(key, items, False) for key, items in rotated]
+    for key, row_lines, _, _ in rows:
+        if len(row_lines) == 1:
+            out.append((key, row_lines[0].items, False))
             continue
-        current = [top, bottom, list(line), False]
-        merged_rows.append(current)
-    for top, _, members, merged in merged_rows:
-        rows.append((top, _sort_by_x(members) if merged else members, merged))
-    rows.sort(key=lambda entry: entry[0])
-    return [(members, merged) for _, members, merged in rows]
+        out.append((key, _sort_by_x(_split_around_marks(row_lines)), True))
+    out.sort(key=lambda entry: entry[0])
+    return [(items, merged) for _, items, merged in out]
 
 
 def word_line_textmap(spatial: Any, layout_kwargs: Mapping[str, Any]) -> TextMap:

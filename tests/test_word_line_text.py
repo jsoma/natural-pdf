@@ -163,3 +163,87 @@ def test_plain_text_source_map_points_at_word_chars():
         assert page.extract_text() == result.text.strip()
     finally:
         pdf.close()
+
+
+def test_tall_label_joins_one_row_and_does_not_merge_stacked_lines(tmp_path):
+    # A 20 pt redaction label beside two stacked 7 pt labels overlaps both.
+    path = _page_pdf(
+        tmp_path / "from_to.pdf",
+        "BT /FNPF 7 Tf 1 0 0 1 78 723 Tm (From:) Tj ET\n"
+        "BT /FNPF 7 Tf 1 0 0 1 78 714 Tm (To:) Tj ET\n"
+        "BT /FNPF 7 Tf 1 0 0 1 78 705 Tm (Cc:) Tj ET\n"
+        "BT /FNPF 20 Tf 1 0 0 1 145 714 Tm (\\(b\\) \\(6\\)) Tj ET\n",
+    )
+    pdf = PDF(str(path))
+    try:
+        lines = pdf.pages[0].extract_text().splitlines()
+        assert not any("From:" in line and "To:" in line for line in lines)
+        assert [line.split()[0] for line in lines] == ["From:", "To:", "Cc:"]
+        assert sum("(b) (6)" in line for line in lines) == 1
+    finally:
+        pdf.close()
+
+
+def test_large_title_does_not_join_two_address_lines(tmp_path):
+    path = _page_pdf(
+        tmp_path / "address.pdf",
+        "BT /FNPF 14 Tf 1 0 0 1 252 732 Tm (City Of Laredo) Tj ET\n"
+        "BT /FNPF 5.5 Tf 1 0 0 1 470 741 Tm (1110 HOUSTON STREET) Tj ET\n"
+        "BT /FNPF 5.5 Tf 1 0 0 1 470 732 Tm (LAREDO, TEXAS 78040) Tj ET\n",
+    )
+    pdf = PDF(str(path))
+    try:
+        lines = pdf.pages[0].extract_text().splitlines()
+        assert any(line.endswith("1110 HOUSTON STREET") for line in lines)
+        assert any(line.endswith("LAREDO, TEXAS 78040") for line in lines)
+        assert not any("HOUSTON" in line and "LAREDO," in line for line in lines)
+    finally:
+        pdf.close()
+
+
+def test_superscript_inside_a_phrase_follows_its_letter(tmp_path):
+    path = _page_pdf(
+        tmp_path / "sup_in_phrase.pdf",
+        "BT /FNPF 10 Tf 1 0 0 1 72 700 Tm (Volume in 1.000 m) Tj"
+        " /FNPF 6 Tf 4 Ts (3) Tj /FNPF 10 Tf 0 Ts (. Next) Tj ET\n",
+    )
+    pdf = PDF(str(path))
+    try:
+        assert pdf.pages[0].extract_text() == "Volume in 1.000 m3 . Next"
+    finally:
+        pdf.close()
+
+
+def test_value_on_an_offset_baseline_stays_with_its_label(tmp_path):
+    # The value sits 4.3 pt above its label's baseline, overlapping it by
+    # less than half the line height.
+    path = _page_pdf(
+        tmp_path / "offset.pdf",
+        "BT /FNPF 8 Tf 1 0 0 1 72 700 Tm (Ballots Cast - Total) Tj ET\n"
+        "BT /FNPF 8 Tf 1 0 0 1 300 700 Tm (655) Tj ET\n"
+        "BT /FNPF 8 Tf 1 0 0 1 72 688 Tm (Voter Turnout - Total) Tj ET\n"
+        "BT /FNPF 8 Tf 1 0 0 1 300 692.3 Tm (78.35%) Tj ET\n"
+        "BT /FNPF 8 Tf 1 0 0 1 72 676 Tm (PRESIDENTIAL ELECTORS) Tj ET\n",
+    )
+    pdf = PDF(str(path))
+    try:
+        assert pdf.pages[0].extract_text().splitlines() == [
+            "Ballots Cast - Total 655",
+            "Voter Turnout - Total 78.35%",
+            "PRESIDENTIAL ELECTORS",
+        ]
+    finally:
+        pdf.close()
+
+
+def test_rtl_item_number_reads_in_logical_order():
+    # The engine stores "- 3" as one word with no letters; in a right-to-left
+    # line it must read "3 -" like the line's other item numbers.
+    pdf = PDF("pdfs/arabic.pdf")
+    try:
+        lines = pdf.pages[20].extract_text().splitlines()
+        assert any(line.startswith("3 - إذا أصبحت") for line in lines)
+        assert any(line.startswith("2 - ممارسة") for line in lines)
+        assert not any(line.startswith("- 3") for line in lines)
+    finally:
+        pdf.close()
