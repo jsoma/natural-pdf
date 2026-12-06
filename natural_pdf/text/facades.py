@@ -21,6 +21,7 @@ from natural_pdf.text.pipeline import (
     apply_prepared_text_transform,
     join_extracted_text,
     prepare_text_transform,
+    resolve_bidi,
     scalar_text_result,
     validate_layout_request,
 )
@@ -47,7 +48,7 @@ class SpatialTextMixin:
         newlines: bool | str = True,
         whitespace: WhitespaceMode = "preserve",
         strip: bool = True,
-        bidi: bool = True,
+        bidi: bool | None = None,
         content_filter: ContentFilter | None = None,
     ) -> str:
         """Extract spatial text with explicit acquisition and transform options.
@@ -58,13 +59,13 @@ class SpatialTextMixin:
         stable order after acquisition. Regex filters remove matches; callable
         filters are predicates invoked once for each Unicode codepoint.
 
-        Right-to-left text comes out in reading order without setting ``bidi``.
-        Plain text is built from words that are already in reading order, so
-        ``bidi`` has no effect there; with ``layout=True`` the default
-        ``bidi=True`` reorders each line, and ``bidi=False`` keeps visual order.
+        ``bidi`` defaults to off for plain text and on for ``layout=True``.
+        Plain text is built from words already in reading order, so it needs
+        no bidi pass; layout text reorders each line unless ``bidi=False``.
         """
 
         validate_layout_request(layout)
+        bidi = resolve_bidi(bidi, layout)
         if not isinstance(apply_exclusions, bool):
             raise TypeError("apply_exclusions must be a bool")
         request = prepare_text_transform(
@@ -159,7 +160,7 @@ class AggregateTextMixin:
         newlines: bool | str = True,
         whitespace: WhitespaceMode = "preserve",
         strip: bool = True,
-        bidi: bool = True,
+        bidi: bool | None = None,
         content_filter: ContentFilter | None = None,
     ) -> str:
         """Extract members independently, then join them at exact host boundaries.

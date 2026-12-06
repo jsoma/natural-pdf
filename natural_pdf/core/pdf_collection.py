@@ -269,7 +269,7 @@ class PDFCollection(
         newlines: bool | str = True,
         whitespace: WhitespaceMode = "preserve",
         strip: bool = True,
-        bidi: bool = True,
+        bidi: bool | None = None,
         content_filter: ContentFilter | None = None,
     ) -> List[str]:
         """Extract one text string per PDF without imposing a collection join.

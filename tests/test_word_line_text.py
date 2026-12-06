@@ -247,3 +247,15 @@ def test_rtl_item_number_reads_in_logical_order():
         assert not any(line.startswith("- 3") for line in lines)
     finally:
         pdf.close()
+
+
+def test_bidi_defaults_off_for_plain_text_and_on_for_layout():
+    """bidi=None resolves per mode; an explicit value still wins."""
+    from natural_pdf.text.pipeline import resolve_bidi
+    from natural_pdf.text.contracts import TextLayoutOptions
+
+    assert resolve_bidi(None, False) is False
+    assert resolve_bidi(None, True) is True
+    assert resolve_bidi(None, TextLayoutOptions(enabled=True)) is True
+    assert resolve_bidi(False, True) is False
+    assert resolve_bidi(True, False) is True

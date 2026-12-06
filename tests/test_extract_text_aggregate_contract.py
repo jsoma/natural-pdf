@@ -163,7 +163,7 @@ def test_pdf_collection_extract_each_forwards_the_leaf_contract() -> None:
             "newlines": True,
             "whitespace": "preserve",
             "strip": True,
-            "bidi": True,
+            "bidi": None,
             "content_filter": None,
         }
     ]

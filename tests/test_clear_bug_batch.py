@@ -79,7 +79,7 @@ def test_page_collection_extract_text_forwards_the_aggregate_contract():
         newlines=False,
         whitespace="normalize",
         strip=False,
-        bidi=True,
+        bidi=None,
         content_filter=None,
     )
 

@@ -75,7 +75,7 @@ class _SectionHost(Protocol):
         newlines: Union[bool, str] = True,
         whitespace: WhitespaceMode = "preserve",
         strip: bool = True,
-        bidi: bool = True,
+        bidi: bool | None = None,
         content_filter: ContentFilter | None = None,
     ) -> str: ...
 
@@ -201,7 +201,7 @@ class SectionsCollectionMixin:
         newlines: bool | str = True,
         whitespace: WhitespaceMode = "preserve",
         strip: bool = True,
-        bidi: bool = True,
+        bidi: bool | None = None,
         content_filter: ContentFilter | None = None,
     ) -> List[str]:
         """Extract each section through the common spatial/aggregate leaf contract."""

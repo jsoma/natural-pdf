@@ -83,12 +83,21 @@ def _prepare_content_filter(
     return tuple(compiled), None
 
 
+def resolve_bidi(bidi: bool | None, layout: Any) -> bool | None:
+    """``bidi=None`` means on for layout text and off for plain text."""
+
+    if bidi is not None:
+        return bidi
+    enabled = getattr(layout, "enabled", layout)
+    return bool(enabled)
+
+
 def prepare_text_transform(
     *,
     newlines: bool | str,
     whitespace: WhitespaceMode,
     strip: bool,
-    bidi: bool,
+    bidi: bool | None,
     content_filter: ContentFilter | None,
 ) -> _PreparedTextTransform:
     """Eagerly validate every transformation option and compile all regexes."""
@@ -99,14 +108,14 @@ def prepare_text_transform(
         raise ValueError("whitespace must be 'preserve' or 'normalize'")
     if not isinstance(strip, bool):
         raise TypeError("strip must be a bool")
-    if not isinstance(bidi, bool):
-        raise TypeError("bidi must be a bool")
+    if bidi is not None and not isinstance(bidi, bool):
+        raise TypeError("bidi must be a bool or None")
     patterns, predicate = _prepare_content_filter(content_filter)
     return _PreparedTextTransform(
         newlines=newlines,
         whitespace=whitespace,
         strip=strip,
-        bidi=bidi,
+        bidi=bool(bidi),
         patterns=patterns,
         predicate=predicate,
     )
