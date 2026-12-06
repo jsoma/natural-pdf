@@ -1,0 +1,46 @@
+name: Slow tests
+
+# Runs the tests marked `slow`, which the PR/push jobs in ci.yml deselect
+# (`-m "not slow"`). Scheduled nightly and on release tags.
+
+on:
+  schedule:
+    - cron: '0 7 * * *'
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  slow:
+    name: slow tests (ubuntu | py3.11)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      TORCH_DEVICE: cpu  # Force Surya to use CPU
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6.0.2
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v8.1.0
+        with:
+          version: "latest"
+
+      - name: Set up Python
+        uses: actions/setup-python@v6.2.0
+        with:
+          python-version: '3.11'
+
+      - name: Install system dependencies (OpenCV/Paddle need libGL)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgl1 libglib2.0-0
+
+      - name: Run slow tests
+        env:
+          PYTEST_ADDOPTS: "--durations=25"
+        run: |
+          uv run --with nox --with nox-uv nox --non-interactive -s test_slow

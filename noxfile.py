@@ -95,13 +95,12 @@ def test_minimal(session):
         "-n",
         "auto",
         "-m",
-        "not tutorial and not qa and not optional_deps",
+        "not tutorial and not qa and not optional_deps and not slow",
     )
 
 
-@nox.session
-def test_full(session):
-    """Run tests with all optional dependencies installed."""
+def _install_full(session):
+    """Install the package, test extras and every optional package."""
     # Install the main package with test dependencies first
     session.install(".[test]")
 
@@ -119,8 +118,19 @@ def test_full(session):
         #     continue
         session.install(package)
 
-    # Run tests with all dependencies available
-    session.run("pytest", "tests", "-n", "auto", "-m", "not tutorial")
+
+@nox.session
+def test_full(session):
+    """PR/push tier: all optional dependencies, slow tests excluded."""
+    _install_full(session)
+    session.run("pytest", "tests", "-n", "auto", "-m", "not tutorial and not slow")
+
+
+@nox.session
+def test_slow(session):
+    """Nightly/release tier: only the tests marked slow."""
+    _install_full(session)
+    session.run("pytest", "tests", "-n", "auto", "-m", "slow and not tutorial")
 
 
 # Optional: Add a test dependency group to pyproject.toml if needed
