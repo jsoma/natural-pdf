@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import warnings
 from typing import Any, Dict, List, Optional
 
 from natural_pdf.tables.utils.common import tables_have_content
@@ -50,6 +51,13 @@ class PdfPlumberTablesEngine:
                 table_settings=settings,
                 apply_exclusions=apply_exclusions,
             )
+        if self._mode == "auto" and not settings:
+            from natural_pdf.tables.utils.auto import extract_auto_tables
+
+            tables = extract_auto_tables(region, apply_exclusions=apply_exclusions)
+            if not tables:
+                warnings.warn("No table found.", UserWarning, stacklevel=3)
+            return tables
         if self._mode == "auto":
             return self._extract_auto(region, settings, apply_exclusions=apply_exclusions)
         raise ValueError(f"Unsupported pdfplumber table mode: {self._mode}")

@@ -94,6 +94,31 @@ def test_collection_replays_dynamic_alignment(ledger):
     assert list(guides.extract_table([page], header=None)) == rows
 
 
+def test_auto_keeps_words_whole_in_borderless_table(ledger):
+    page = ledger.pages[0]
+    assert list(page.extract_table()) == [["Name", "Qty"], ["Apple1", "2"], ["Pear", "3"]]
+    word = next(w for w in page.words if w.text == "Pear")
+    replacement = page.region(*word.bbox)
+    replacement.alt_text = "Green pear"
+    page.add_region(replacement, source="test")
+    assert page.extract_table()[-1] == ["Green pear", "3"]
+
+
+def test_auto_does_not_extract_prose_as_table():
+    from pathlib import Path
+
+    with PDF(Path(__file__).parents[1] / "pdfs" / "cia-doc.pdf") as pdf:
+        with pytest.warns(UserWarning, match="No table found"):
+            assert list(pdf[0].extract_table()) == []
+
+
+def test_auto_preserves_licensee_name_in_m27():
+    from pathlib import Path
+
+    with PDF(Path(__file__).parents[1] / "pdfs" / "m27.pdf") as pdf:
+        assert any("ALLEGIANT AIR LLC" in row for row in pdf[0].extract_table())
+
+
 def test_flow_skips_repeated_header_after_blank_top_margin(ledger):
     flow = Flow([p.region(15, 0, 245, 115) for p in ledger.pages], arrangement="vertical")
     guides = Guides(

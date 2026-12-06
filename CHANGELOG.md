@@ -16,7 +16,9 @@
 ### Fixes
 
 - `extract_table()` now tries the auto engine by default, including its text-based
-  fallback for unruled tables. Pass `method="pdfplumber"` for the previous engine.
+  fallback for unruled tables. Automatic dividers respect word boxes and require
+  repeated columns. A page without enough table evidence returns an empty result.
+  Pass `method="pdfplumber"` for the previous engine.
 - Guides now retain per-page rows, extraction settings and saved grids when
   extracting across pages. Repeated headers can be kept with
   `skip_repeating_headers=False`. Flow tables handle empty and header-only segments,
