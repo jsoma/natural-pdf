@@ -153,3 +153,17 @@ def test_flow_adapter_raises_on_mismatched_stitch_counts():
 
     with pytest.raises(ValueError, match="Inconsistent multi-page row counts"):
         adapter.stitch_region_results(region_grids, "horizontal", source="guides")
+
+
+def test_cross_axis_inherits_missing_columns_but_rows_remain_local():
+    first = _stub_region((0, 0, 100, 100), page_number=1)
+    second = _stub_region((0, 0, 100, 100), page_number=2)
+    flow_region = SimpleNamespace(
+        flow=SimpleNamespace(arrangement="vertical"), constituent_regions=[first, second]
+    )
+    guides = DummyGuides(flow_region, verticals=[25, 75], horizontals=[30, 50])
+    guides._flow_guides = {first: ([25, 75], [30]), second: ([75], [50])}
+    assert list(FlowGuideAdapter(guides)._iter_region_guides()) == [
+        (first, [0, 25, 75, 100], [0, 30, 100]),
+        (second, [0, 25, 75, 100], [0, 50, 100]),
+    ]

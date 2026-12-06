@@ -92,3 +92,17 @@ def test_collection_replays_dynamic_alignment(ledger):
     rows = list(guides.extract_table(header=None))
     assert rows
     assert list(guides.extract_table([page], header=None)) == rows
+
+
+def test_flow_skips_repeated_header_after_blank_top_margin(ledger):
+    flow = Flow([p.region(15, 0, 245, 115) for p in ledger.pages], arrangement="vertical")
+    guides = Guides(
+        context=flow._analysis_region(), verticals=[15, 130, 245], horizontals=[15, 50, 80, 115]
+    )
+    assert list(guides.extract_table()) == [
+        ["Name", "Qty"],
+        ["Apple1", "2"],
+        ["Pear", "3"],
+        ["Apple2", "2"],
+        ["Pear", "3"],
+    ]

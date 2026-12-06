@@ -40,7 +40,7 @@ from ._generation import (
 )
 from ._grid_builder import build_single_page_grid
 from ._grid_types import GridBuildCounts
-from ._table_extract import extend_table_rows, extract_table_from_guides
+from ._table_extract import extend_table_rows, extract_table_from_guides, strip_leading_blank_rows
 from .flow_adapter import FlowGuideAdapter
 from .grid_helpers import collect_constituent_pages, register_regions_with_pages
 from .helpers import (
@@ -3546,20 +3546,14 @@ class Guides:
     ) -> None:
         """Normalize headers on a TableResult and drop empty leading rows."""
 
-        def _row_is_blank(row: Sequence[Any]) -> bool:
-            return all(cell is None or (isinstance(cell, str) and not cell.strip()) for cell in row)
-
         rows = getattr(table_result, "_rows", None)
-        if not isinstance(rows, list) or not rows or header in (None, False):
+        if not isinstance(rows, list) or not rows or header is None or header is False:
             return
 
+        strip_leading_blank_rows(rows)
         if isinstance(header, list):
             table_result.headers = header
             return
-
-        # Remove leading empty rows that can appear due to outer boundaries
-        while rows and _row_is_blank(rows[0]):
-            rows.pop(0)
 
         if not rows:
             return

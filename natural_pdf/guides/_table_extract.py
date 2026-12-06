@@ -16,14 +16,26 @@ if TYPE_CHECKING:
     from natural_pdf.tables.result import TableResult
 
 
+def strip_leading_blank_rows(rows):
+    for index, row in enumerate(rows):
+        if any(cell is not None and (not isinstance(cell, str) or cell.strip()) for cell in row):
+            del rows[:index]
+            return
+    rows.clear()
+
+
 def extend_table_rows(combined, result, header, skip_repeating_headers):
     rows = list(result)
+    if (header is not None and header is not False) or skip_repeating_headers:
+        strip_leading_blank_rows(rows)
     if (
         combined
         and rows
-        and header in ("first", "all")
-        and skip_repeating_headers is not False
-        and combined[0] == rows[0]
+        and (
+            skip_repeating_headers is True
+            or (skip_repeating_headers is None and header in ("first", "all"))
+        )
+        and rows[0] == (header if isinstance(header, list) else combined[0])
     ):
         rows = rows[1:]
     combined.extend(rows)

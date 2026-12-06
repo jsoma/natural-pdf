@@ -143,7 +143,10 @@ class FlowGuideAdapter:
             values = self._clip_axis(
                 region_values.get(region, ()), region.bbox[start], region.bbox[end]
             )
-            coords[:] = sorted(set(coords + values if append else values))
+            coords = sorted(set(coords + values if append else values))
+            self._guides._flow_guides[region] = (
+                (coords, horizontals) if axis_key == "vertical" else (verticals, coords)
+            )
             unified.extend((coord, region) for coord in coords)
 
         setattr(self._guides, unified_attr, unified)
@@ -158,12 +161,23 @@ class FlowGuideAdapter:
     # ------------------------------------------------------------------
 
     def _iter_region_guides(self) -> Iterable[Tuple[Region, List[float], List[float]]]:
+        orientation = getattr(self.flow, "arrangement", None)
+        cross_axis = 0 if orientation == "vertical" else 1
+        region_guides = self._guides._flow_guides
+        template = max((region_guides[r][cross_axis] for r in self._regions), key=len, default=[])
         for region in self._regions:
             bounds = getattr(region, "bbox", None)
             if not bounds:
                 continue
-            verticals = self._guides._flow_guides[region][0]
-            horizontals = self._guides._flow_guides[region][1]
+            verticals, horizontals = region_guides[region]
+            # Continuation pages often omit some or all of the column (or row)
+            # markers. Reuse the complete pattern when the local evidence agrees.
+            local = region_guides[region][cross_axis]
+            if len(local) < len(template) and set(local).issubset(template):
+                if orientation == "vertical":
+                    verticals = self._clip_axis(template, bounds[0], bounds[2])
+                elif orientation == "horizontal":
+                    horizontals = self._clip_axis(template, bounds[1], bounds[3])
             verticals = self._ensure_bounds(verticals, bounds[0], bounds[2])
             horizontals = self._ensure_bounds(horizontals, bounds[1], bounds[3])
             if len(verticals) < 2 or len(horizontals) < 2:
