@@ -46,6 +46,7 @@ from natural_pdf.classification.accessors import ClassificationResultAccessorMix
 from natural_pdf.classification.classification_provider import run_classification_batch
 from natural_pdf.classification.pipelines import ClassificationError, validate_classification_labels
 from natural_pdf.core.context import PDFContext
+from natural_pdf.core.exclusion_mixin import ExclusionList, as_exclusion_list
 from natural_pdf.core.highlighting_service import HighlightingService
 from natural_pdf.core.ocr_contracts import OCRFunctionRequest, OCRRequest
 from natural_pdf.core.ocr_execution import ocr_execution_session
@@ -738,7 +739,7 @@ class PDF(
         )
 
         self._element_cache: Dict[str, Any] = {}
-        self._exclusions: List[ExclusionSpec] = []
+        self._exclusions = ExclusionList()
         self._regions: RegionRegistry = []
         self._from_images: bool = False
         self._source_metadata: Optional[Dict[str, Any]] = None
@@ -850,6 +851,19 @@ class PDF(
         if not hasattr(self, "_pages"):
             raise AttributeError("PDF pages not yet initialized.")
         return PageCollection(cast(Sequence["Page"], self._pages), context=self._context)
+
+    @property
+    def _exclusions(self) -> ExclusionList:
+        """PDF-level exclusion entries; every change records a new version."""
+
+        try:
+            return self.__dict__["_exclusion_entries"]
+        except KeyError:
+            raise AttributeError("_exclusions") from None
+
+    @_exclusions.setter
+    def _exclusions(self, entries: Any) -> None:
+        self.__dict__["_exclusion_entries"] = as_exclusion_list(entries)
 
     def clear_exclusions(self) -> "PDF":
         """Clear all exclusion functions from the PDF.

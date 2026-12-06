@@ -1,12 +1,104 @@
 from __future__ import annotations
 
 import contextlib
-from typing import Any, Iterator, List, Optional, Tuple, Union
+import itertools
+from typing import Any, Iterable, Iterator, List, Optional, Tuple, Union
 
 ExclusionEntry = Tuple[Any, Optional[str], str]
 ExclusionSpec = Union[ExclusionEntry, Tuple[Any, Optional[str]]]
 
-__all__ = ["ExclusionEntry", "ExclusionSpec", "exclusion_evaluation_scope"]
+__all__ = [
+    "ExclusionEntry",
+    "ExclusionList",
+    "ExclusionSpec",
+    "as_exclusion_list",
+    "exclusion_evaluation_scope",
+    "exclusion_list_version",
+]
+
+# One process-wide counter: a version is never reused, even by a new list
+# that happens to occupy a freed list's address.
+_EXCLUSION_VERSIONS = itertools.count(1)
+
+
+class ExclusionList(list):
+    """A list of exclusion entries that records a new version on every change."""
+
+    __slots__ = ("version",)
+
+    def __init__(self, entries: Iterable[Any] = ()) -> None:
+        super().__init__(entries)
+        self.version = next(_EXCLUSION_VERSIONS)
+
+    def _bump(self) -> None:
+        self.version = next(_EXCLUSION_VERSIONS)
+
+    def __setitem__(self, index, value):  # type: ignore[override]
+        super().__setitem__(index, value)
+        self._bump()
+
+    def __delitem__(self, index):  # type: ignore[override]
+        super().__delitem__(index)
+        self._bump()
+
+    def __iadd__(self, other):  # type: ignore[override]
+        result = super().__iadd__(other)
+        self._bump()
+        return result
+
+    def __imul__(self, count):  # type: ignore[override]
+        result = super().__imul__(count)
+        self._bump()
+        return result
+
+    def append(self, item) -> None:
+        super().append(item)
+        self._bump()
+
+    def extend(self, items) -> None:
+        super().extend(items)
+        self._bump()
+
+    def insert(self, index, item) -> None:
+        super().insert(index, item)
+        self._bump()
+
+    def pop(self, *args):
+        result = super().pop(*args)
+        self._bump()
+        return result
+
+    def remove(self, item) -> None:
+        super().remove(item)
+        self._bump()
+
+    def clear(self) -> None:
+        super().clear()
+        self._bump()
+
+    def sort(self, *args, **kwargs) -> None:
+        super().sort(*args, **kwargs)
+        self._bump()
+
+    def reverse(self) -> None:
+        super().reverse()
+        self._bump()
+
+
+def as_exclusion_list(entries: Any) -> "ExclusionList":
+    """Return ``entries`` as a versioned list (a new version unless already one)."""
+
+    if isinstance(entries, ExclusionList):
+        return entries
+    return ExclusionList(entries if entries is not None else ())
+
+
+def exclusion_list_version(entries: Any) -> Optional[int]:
+    """Version of a versioned exclusion list, or None for untracked containers."""
+
+    if isinstance(entries, ExclusionList):
+        return getattr(entries, "version", None)
+    return None
 
 
 def _supports_scope(candidate: Any) -> bool:

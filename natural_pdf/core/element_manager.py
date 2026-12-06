@@ -13,6 +13,7 @@ The module includes:
 - Performance optimizations for bulk text processing
 """
 
+import contextlib
 import logging
 import statistics
 from typing import Any, Callable, Dict, Iterable, List, Literal, Optional, Tuple
@@ -58,6 +59,10 @@ HIGHLIGHT_DEFAULTS = {
     "color_saturation_min": 0.4,  # HSV S >
     "color_value_min": 0.4,  # HSV V >
 }
+
+
+class ClosedPDFError(RuntimeError):
+    """A page's elements were needed after its parent PDF was closed."""
 
 
 class ElementManager:
@@ -389,11 +394,23 @@ class ElementManager:
         """
         Load all elements from the page (lazy loading).
         Uses WordEngine for word grouping.
+
+        Raises:
+            ClosedPDFError: The elements were never loaded and the parent PDF
+                has been closed, so the page can no longer be read.
         """
-        with self._store.transaction():
-            if self._store.is_populated():
-                return
-            self._populate_store()
+        if self._store.is_populated():
+            return
+        # The host guards reads of the underlying PDF: it rejects a closed
+        # parent and serializes with page creation and close(). Look it up on
+        # the class so stand-in pages keep the unguarded path.
+        guard = getattr(type(self._page), "_live_element_load", None)
+        context = guard(self._page) if callable(guard) else contextlib.nullcontext()
+        with context:
+            with self._store.transaction():
+                if self._store.is_populated():
+                    return
+                self._populate_store()
 
     def _populate_store(self) -> None:
         logger.debug(f"Page {self._page.number}: Loading elements...")
@@ -898,6 +915,8 @@ class ElementManager:
         # Load elements if not already loaded
         try:
             store = self._element_store()
+        except ClosedPDFError:
+            raise
         except RuntimeError:
             return []
 
@@ -923,6 +942,8 @@ class ElementManager:
         """
         try:
             store = self._element_store()
+        except ClosedPDFError:
+            raise
         except RuntimeError:
             return []
 
@@ -1625,6 +1646,8 @@ class ElementManager:
         """
         try:
             store = self._element_store()
+        except ClosedPDFError:
+            raise
         except RuntimeError:
             return False
 

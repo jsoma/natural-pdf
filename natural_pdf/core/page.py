@@ -54,7 +54,12 @@ from natural_pdf.core.context import PDFContext
 
 # Add new import
 from natural_pdf.core.crop_utils import resolve_crop_bbox
-from natural_pdf.core.element_manager import ElementManager
+from natural_pdf.core.element_manager import ClosedPDFError, ElementManager
+from natural_pdf.core.exclusion_mixin import (
+    ExclusionList,
+    as_exclusion_list,
+    exclusion_list_version,
+)
 from natural_pdf.core.interfaces import Bounds, SupportsSections
 from natural_pdf.core.mixins import SinglePageContextMixin
 from natural_pdf.core.ocr_contracts import OCRRequest
@@ -150,18 +155,24 @@ class _ExclusionRegionIndex:
         height = self._ROW_HEIGHT
         for order, region in enumerate(self._regions):
             rect = None
+            first = last = 0
             if type(region) is Region and not region.has_polygon:
                 try:
-                    rect = (region.x0, region.top, region.x1, region.bottom)
-                    if not all(math.isfinite(v) for v in rect):
-                        rect = None
-                except (TypeError, ValueError, AttributeError):
+                    # float() rounds Decimal/int bounds to the nearest float.
+                    # Rounding is monotone, so for a float center c,
+                    # bound <= c implies float(bound) <= c: no true candidate
+                    # is dropped, and the exact predicate still decides.
+                    bounds = (region.x0, region.top, region.x1, region.bottom)
+                    converted = tuple(float(v) for v in bounds)
+                    if all(math.isfinite(v) for v in converted):
+                        first = math.floor(converted[1] / height)
+                        last = math.floor(converted[3] / height)
+                        rect = converted
+                except (TypeError, ValueError, AttributeError, ArithmeticError):
                     rect = None
             if rect is None:
                 self._always.append(order)
                 continue
-            first = math.floor(rect[1] / height)
-            last = math.floor(rect[3] / height)
             if last - first > self._MAX_ROWS:
                 self._always.append(order)
                 continue
@@ -176,10 +187,12 @@ class _ExclusionRegionIndex:
         try:
             cx = (element.x0 + element.x1) / 2.0
             cy = (element.top + element.bottom) / 2.0
-            finite = math.isfinite(cx) and math.isfinite(cy)
+            usable = type(cx) is float and type(cy) is float
+            usable = usable and math.isfinite(cx) and math.isfinite(cy)
         except Exception:
             return regions
-        if not finite:
+        if not usable:
+            # The rounding argument above needs float centers.
             return regions
         rects = self._rects
         bucket = [
@@ -537,6 +550,44 @@ class Page(
         # elements can be discarded unintentionally.
         return None
 
+    @contextlib.contextmanager
+    def _live_element_load(self):
+        """Guard a deferred element load against a closed parent PDF.
+
+        Uses the parent's page-materialization lock and close reservation, the
+        same boundary page creation uses, so close() waits for an active load
+        and a load after close() fails with a clear error.
+        """
+
+        parent = getattr(self, "_parent", None)
+        parent_attrs = getattr(parent, "__dict__", {})
+        message = (
+            f"Cannot read page {self.number}: its text and elements were never "
+            "loaded before the parent PDF was closed. Access the page's text or "
+            "elements before calling close(), or keep the PDF open."
+        )
+        state = parent_attrs.get("_page_materialization_state")
+        if not all(
+            callable(getattr(state, name, None))
+            for name in ("lock_for", "begin_creation", "abort_creation")
+        ):
+            if bool(parent_attrs.get("_closed", False)) or (
+                "_pdf" in parent_attrs and parent_attrs["_pdf"] is None
+            ):
+                raise ClosedPDFError(message)
+            yield
+            return
+
+        with state.lock_for(self._index):
+            try:
+                state.begin_creation(parent)
+            except RuntimeError:
+                raise ClosedPDFError(message) from None
+            try:
+                yield
+            finally:
+                state.abort_creation()
+
     def _require_live_pdf(self, operation: str) -> None:
         parent = getattr(self, "_parent", None)
         if getattr(parent, "_closed", False) or getattr(parent, "_pdf", None) is None:
@@ -599,6 +650,21 @@ class Page(
 
     def _context_page(self) -> "Page":
         return self
+
+    @property
+    def _exclusions(self) -> ExclusionList:
+        """Page-level exclusion entries; every change records a new version."""
+
+        try:
+            return self.__dict__["_exclusion_entries"]
+        except KeyError:
+            raise AttributeError("_exclusions") from None
+
+    @_exclusions.setter
+    def _exclusions(self, entries: Any) -> None:
+        # A replaced list gets a fresh, never-reused version, so a new list at
+        # a recycled address is still a visible change.
+        self.__dict__["_exclusion_entries"] = as_exclusion_list(entries)
 
     def clear_exclusions(self) -> "Page":
         """
@@ -1037,7 +1103,7 @@ class Page(
         memo_key: Optional[Tuple[Any, ...]] = None
         if memo is not None:
             memo_key = self._exclusion_memo_key(include_callable)
-            cached = memo.get(memo_key)
+            cached = memo.get(memo_key) if memo_key is not None else None
             if cached is not None:
                 return list(cached)
 
@@ -1061,18 +1127,22 @@ class Page(
             self._exclusion_scope_var = scope
         return scope
 
-    def _exclusion_memo_key(self, include_callable: bool) -> Tuple[Any, ...]:
+    def _exclusion_memo_key(self, include_callable: bool) -> Optional[Tuple[Any, ...]]:
         """Key exclusion results on everything a single operation can change."""
 
-        parent_exclusions = getattr(getattr(self, "_parent", None), "_exclusions", None)
+        page_version = exclusion_list_version(self._exclusions)
+        parent = getattr(self, "_parent", None)
+        parent_exclusions = getattr(parent, "_exclusions", None) if parent else None
+        parent_version = exclusion_list_version(parent_exclusions)
+        if page_version is None or (parent_exclusions is not None and parent_version is None):
+            # Untracked exclusion containers cannot be versioned safely.
+            return None
         manager = getattr(self, "_element_mgr", None)
         store = getattr(manager, "_store", None)
         return (
             bool(include_callable),
-            id(self._exclusions),
-            len(self._exclusions),
-            id(parent_exclusions),
-            len(parent_exclusions) if parent_exclusions is not None else -1,
+            page_version,
+            parent_version,
             getattr(self, "_text_state_version", 0),
             store.version() if store is not None else None,
         )
