@@ -85,6 +85,7 @@ class ElementManager:
         self._load_text = load_text
         self._raw_char_dicts: Optional[List[Dict[str, Any]]] = None
         self._preserved_elements: Dict[str, List[Any]] = {}
+        self._auto_tolerances: Dict[str, float] = {}
         # Default to splitting by fontname, size, bold, italic if not specified
         # Renamed internal variable for clarity
         self._word_split_attributes = (
@@ -400,22 +401,15 @@ class ElementManager:
             auto_text_tolerance = pdf_config.get("auto_text_tolerance", True)
         auto_text_tolerance = bool(auto_text_tolerance)
 
-        xt = page_config.get("x_tolerance")
-        if xt is None:
-            xt = pdf_config.get("x_tolerance")
-        if isinstance(xt, (int, float)):
-            xt = float(xt)
-        else:
-            xt = None
+        explicit_xt = _resolve_numeric("x_tolerance")
+        explicit_yt = _resolve_numeric("y_tolerance")
+        explicit_xtr = _resolve_numeric("x_tolerance_ratio")
+        explicit_ytr = _resolve_numeric("y_tolerance_ratio")
 
-        yt = page_config.get("y_tolerance")
-        if yt is None:
-            yt = pdf_config.get("y_tolerance")
-        if isinstance(yt, (int, float)):
-            yt = float(yt)
-        else:
-            yt = None
+        xt = explicit_xt
+        yt = explicit_yt
 
+        self._auto_tolerances.clear()
         if auto_text_tolerance and prepared_char_dicts:
             sizes = [
                 c.get("size")
@@ -426,35 +420,41 @@ class ElementManager:
                 median_size = statistics.median(sizes)
                 if xt is None:
                     xt = 0.35 * median_size
-                    page_config["x_tolerance"] = xt
+                    self._auto_tolerances["x_tolerance"] = xt
                 if yt is None:
                     yt = 0.6 * median_size
-                    page_config["y_tolerance"] = yt
+                    self._auto_tolerances["y_tolerance"] = yt
 
         if xt is None:
             xt = 3.0
         if yt is None:
             yt = 3.0
 
-        # Resolve space_gap_ratio: None means use default (0.12), 0 disables
+        # Resolve space_gap_ratio: None means use s4's calibrated word-gap threshold, 0 disables
         sgr = _resolve_numeric("space_gap_ratio")
 
-        # When auto_text_tolerance is active and the user hasn't set an
-        # explicit x_tolerance_ratio, use a ratio so that the tolerance
-        # scales with each character's font size.  This handles documents
-        # with mixed font sizes (e.g. 9pt body + 15pt titles).
-        xtr = _resolve_numeric("x_tolerance_ratio")
-        if xtr is None and auto_text_tolerance:
-            xtr = 0.35
+        pdf_page = getattr(self._page, "_page", None)
+        root_page = getattr(pdf_page, "root_page", pdf_page) if pdf_page is not None else None
+        page_height = float(getattr(root_page, "height", getattr(pdf_page, "height", 0.0)) or 0.0)
+        mb = getattr(root_page, "mediabox", None)
+        if mb and len(mb) >= 2:
+            mb_x0, mb_top = float(mb[0]), float(mb[1])
+        else:
+            mb_x0, mb_top = 0.0, 0.0
 
         options = WordEngineOptions(
             page_number=self._page.number,
             x_tolerance=xt,
             y_tolerance=yt,
-            x_tolerance_ratio=xtr,
-            y_tolerance_ratio=_resolve_numeric("y_tolerance_ratio"),
+            x_tolerance_ratio=explicit_xtr,
+            y_tolerance_ratio=explicit_ytr,
             keep_blank_chars=_resolve_bool("keep_blank_chars", True),
             space_gap_ratio=sgr,
+            explicit_x_tolerance=(explicit_xt is not None) or (not auto_text_tolerance),
+            explicit_y_tolerance=(explicit_yt is not None) or (not auto_text_tolerance),
+            mediabox_x0=mb_x0,
+            mediabox_top=mb_top,
+            page_height=page_height,
         )
         return options
 

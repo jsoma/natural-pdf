@@ -7,23 +7,65 @@ from typing import Any, Dict, List, Tuple
 logger = logging.getLogger(__name__)
 
 
+def _is_horizontal_upright(ch: Dict[str, Any]) -> bool:
+    """Return True only for near-horizontal upright glyphs (~0 deg)."""
+    if not ch.get("upright", True):
+        return False
+    matrix = ch.get("matrix")
+    if matrix and len(matrix) >= 2:
+        a, b = float(matrix[0]), float(matrix[1])
+        if abs(a) > 1e-9 or abs(b) > 1e-9:
+            return a > 0.0 and abs(b) <= 0.1 * abs(a)
+    return True
+
+
 def _union_coverage(
     char_x0: float,
     char_x1: float,
     segments: List[Tuple[float, float]],
+    *,
+    bridge_gap: float = 0.0,
 ) -> float:
     """Fraction of [char_x0, char_x1] covered by the union of x-segments.
 
     A single decoration (underline/strike) is often drawn as several abutting
-    or overlapping line segments.  Testing each segment in isolation can leave a
-    glyph that straddles a segment join below the coverage threshold even though
-    the decoration runs continuously beneath it.  Merging the segments first and
-    measuring the combined overlap avoids spurious per-char gaps (which would
-    otherwise fragment words at those glyphs).
+    or overlapping line segments, or (for skip-ink underlines) broken briefly
+    around descenders like ``y`` and ``g``.  When ``bridge_gap > 0``, collinear
+    segments separated by at most ``bridge_gap`` are bridged before measuring
+    overlap so a single-glyph descender cutout does not flip ``underline`` off
+    mid-word.
     """
     width = char_x1 - char_x0
     if width <= 0:
         return 0.0
+
+    if bridge_gap > 0.0:
+        nearby: List[Tuple[float, float]] = []
+        ext_lo = char_x0 - bridge_gap
+        ext_hi = char_x1 + bridge_gap
+        for sx0, sx1 in segments:
+            lo, hi = (sx0, sx1) if sx0 <= sx1 else (sx1, sx0)
+            if hi >= ext_lo and lo <= ext_hi:
+                nearby.append((lo, hi))
+        if not nearby:
+            return 0.0
+        nearby.sort()
+        covered = 0.0
+        cur_lo, cur_hi = nearby[0]
+        for lo, hi in nearby[1:]:
+            if lo <= cur_hi + bridge_gap:
+                cur_hi = max(cur_hi, hi)
+            else:
+                c_lo = max(char_x0, cur_lo)
+                c_hi = min(char_x1, cur_hi)
+                if c_hi > c_lo:
+                    covered += c_hi - c_lo
+                cur_lo, cur_hi = lo, hi
+        c_lo = max(char_x0, cur_lo)
+        c_hi = min(char_x1, cur_hi)
+        if c_hi > c_lo:
+            covered += c_hi - c_lo
+        return covered / width
 
     clipped = []
     for sx0, sx1 in segments:
@@ -62,6 +104,7 @@ UNDERLINE_DEFAULTS = {
     "coverage_ratio": 0.8,
     "band_frac": 0.25,
     "below_pad": 0.7,
+    "skip_ink_gap_frac": 0.75,
 }
 
 HIGHLIGHT_DEFAULTS = {
@@ -159,22 +202,28 @@ class DecorationDetector:
         raw_rects = list(getattr(self._page._page, "rects", []))
         candidates: List[Tuple[float, float, float, float]] = []
 
+        pg_height = self._page.height
         horiz_tol = STRIKE_DEFAULTS["horiz_tol"]
         for ln in raw_lines:
-            y0 = min(ln.get("y0", 0), ln.get("y1", 0))
-            y1 = max(ln.get("y0", 0), ln.get("y1", 0))
+            if "top" in ln and "bottom" in ln:
+                y0 = min(ln["top"], ln["bottom"])
+                y1 = max(ln["top"], ln["bottom"])
+            else:
+                rb0, rb1 = ln.get("y0", 0), ln.get("y1", 0)
+                y0 = pg_height - max(rb0, rb1)
+                y1 = pg_height - min(rb0, rb1)
             if abs(y1 - y0) <= horiz_tol:
                 candidates.append((ln.get("x0", 0), y0, ln.get("x1", 0), y1))
 
-        pg_height = self._page.height
         for rc in raw_rects:
-            rb0 = rc.get("y0", 0)
-            rb1 = rc.get("y1", 0)
-            y0_raw = min(rb0, rb1)
-            y1_raw = max(rb0, rb1)
-            if (y1_raw - y0_raw) <= STRIKE_DEFAULTS["thickness_tol"]:
-                y0 = pg_height - y1_raw
-                y1 = pg_height - y0_raw
+            if "top" in rc and "bottom" in rc:
+                y0 = min(rc["top"], rc["bottom"])
+                y1 = max(rc["top"], rc["bottom"])
+            else:
+                rb0, rb1 = rc.get("y0", 0), rc.get("y1", 0)
+                y0 = pg_height - max(rb0, rb1)
+                y1 = pg_height - min(rb0, rb1)
+            if (y1 - y0) <= STRIKE_DEFAULTS["thickness_tol"]:
                 candidates.append((rc.get("x0", 0), y0, rc.get("x1", 0), y1))
 
         if not candidates:
@@ -190,6 +239,8 @@ class DecorationDetector:
 
         for ch in char_dicts:
             ch.setdefault("strike", False)
+            if not _is_horizontal_upright(ch):
+                continue
             try:
                 x0, top, x1, bottom = ch["x0"], ch["top"], ch["x1"], ch["bottom"]
             except KeyError:
@@ -221,22 +272,28 @@ class DecorationDetector:
         raw_rects = list(getattr(self._page._page, "rects", []))
         candidates: List[Tuple[float, float, float, float]] = []
 
+        pg_height = self._page.height
         horiz_tol = UNDERLINE_DEFAULTS["horiz_tol"]
         for ln in raw_lines:
-            y0 = min(ln.get("y0", 0), ln.get("y1", 0))
-            y1 = max(ln.get("y0", 0), ln.get("y1", 0))
+            if "top" in ln and "bottom" in ln:
+                y0 = min(ln["top"], ln["bottom"])
+                y1 = max(ln["top"], ln["bottom"])
+            else:
+                rb0, rb1 = ln.get("y0", 0), ln.get("y1", 0)
+                y0 = pg_height - max(rb0, rb1)
+                y1 = pg_height - min(rb0, rb1)
             if abs(y1 - y0) <= horiz_tol:
                 candidates.append((ln.get("x0", 0), y0, ln.get("x1", 0), y1))
 
-        pg_height = self._page.height
         for rc in raw_rects:
-            rb0 = rc.get("y0", 0)
-            rb1 = rc.get("y1", 0)
-            y0_raw = min(rb0, rb1)
-            y1_raw = max(rb0, rb1)
-            if (y1_raw - y0_raw) <= UNDERLINE_DEFAULTS["thickness_tol"]:
-                y0 = pg_height - y1_raw
-                y1 = pg_height - y0_raw
+            if "top" in rc and "bottom" in rc:
+                y0 = min(rc["top"], rc["bottom"])
+                y1 = max(rc["top"], rc["bottom"])
+            else:
+                rb0, rb1 = rc.get("y0", 0), rc.get("y1", 0)
+                y0 = pg_height - max(rb0, rb1)
+                y1 = pg_height - min(rb0, rb1)
+            if (y1 - y0) <= UNDERLINE_DEFAULTS["thickness_tol"]:
                 candidates.append((rc.get("x0", 0), y0, rc.get("x1", 0), y1))
 
         if not candidates:
@@ -250,6 +307,8 @@ class DecorationDetector:
 
         for ch in char_dicts:
             ch.setdefault("underline", False)
+            if not _is_horizontal_upright(ch):
+                continue
             try:
                 x0, top, x1, bottom = ch["x0"], ch["top"], ch["x1"], ch["bottom"]
             except KeyError:
@@ -266,7 +325,14 @@ class DecorationDetector:
             lo = bisect_left(cand_mid, band_top)
             hi = bisect_right(cand_mid, band_bottom)
             in_band = [(lx0, lx1) for lx0, _ly0, lx1, _ly1 in candidates[lo:hi]]
-            if _union_coverage(x0, x1, in_band) >= UNDERLINE_DEFAULTS["coverage_ratio"]:
+            bridge_gap = max(
+                UNDERLINE_DEFAULTS["skip_ink_gap_frac"] * height,
+                1.15 * width,
+            )
+            if (
+                _union_coverage(x0, x1, in_band, bridge_gap=bridge_gap)
+                >= UNDERLINE_DEFAULTS["coverage_ratio"]
+            ):
                 ch["underline"] = True
 
     def _mark_highlight_chars(self, char_dicts: List[Dict[str, Any]]) -> None:

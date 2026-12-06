@@ -34,16 +34,17 @@ def test_flow_region_directional_methods(pdf_path):
     def get_bboxes(fr):
         return [round_bbox(r.bbox) for r in fr.constituent_regions]
 
-    # Expected reference bboxes (manually measured once, allow tolerance)
+    # Expected reference bboxes between the first two bold headings
+    # ("Table one" at bottom 286.3 and "Table two" at bottom 359.1).
     expected_region = [
-        (0.0, 287.3, 204.0, 792.0),
-        (204.0, 0.0, 408.0, 334.1),
+        (0.0, 286.4, 204.0, 792.0),
+        (204.0, 0.0, 408.0, 359.1),
     ]
     expected_above = [(0.0, 0.0, 204.0, 286.3)]
-    expected_below = [(204.0, 335.1, 408.0, 792.0)]
+    expected_below = [(204.0, 359.1, 408.0, 792.0)]
     expected_expanded = [
-        (0.0, 187.3, 204.0, 792.0),
-        (204.0, 0.0, 408.0, 334.1),
+        (0.0, 186.4, 204.0, 792.0),
+        (204.0, 0.0, 408.0, 359.1),
     ]
 
     # Compare helpers ---------------------------------------------------

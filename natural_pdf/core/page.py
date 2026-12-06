@@ -1647,6 +1647,13 @@ class Page(
         """Return typed page-owned defaults for the spatial text pipeline."""
 
         configured: Dict[str, Any] = {}
+        auto_tols = getattr(self._element_mgr, "_auto_tolerances", {})
+        auto_enabled = bool(
+            self._config.get(
+                "auto_text_tolerance",
+                getattr(self._parent, "_config", {}).get("auto_text_tolerance", True),
+            )
+        )
         for key in (
             "x_tolerance",
             "x_tolerance_ratio",
@@ -1655,6 +1662,8 @@ class Page(
             "keep_blank_chars",
         ):
             value = self._config.get(key)
+            if value is None and auto_enabled and key in auto_tols:
+                value = auto_tols[key]
             if value is not None:
                 configured[key] = value
         return configured
