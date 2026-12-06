@@ -499,6 +499,10 @@ class Region(
                     "doctop": parent_plumber_page.initial_doctop + ntop,
                 }
             )
+            # The text matrix still describes the unrotated page. The word
+            # engine reads glyph angle and baseline from it, so drop it and let
+            # the engine use the rotated, upright box instead.
+            rotated.pop("matrix", None)
             return rotated
 
         def rotate_objects(objs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
