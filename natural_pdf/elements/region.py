@@ -655,6 +655,7 @@ class Region(
             height=self.page.height,
             crop=crop,
             crop_bbox=crop_bbox,
+            origin=getattr(self.page, "_bounds", (0.0, 0.0))[:2],
             content_bbox_fn=lambda: self.bbox,
         )
 

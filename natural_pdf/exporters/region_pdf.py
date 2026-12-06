@@ -106,36 +106,22 @@ def _open_source_pdf(page: "Page", cache: Optional[Dict[str, object]] = None):
 
 def _translate_bbox_to_pdf_coords(
     plumber_bbox: Tuple[float, float, float, float],
-    pikepdf_page,
+    page: "Page",
 ) -> Tuple[float, float, float, float]:
     """
-    Translate pdfplumber coordinates (top-left origin, relative to effective page box)
-    to PDF coordinates (bottom-left origin, absolute).
+    Translate a pdfplumber bbox on ``page`` to PDF user space.
 
     Args:
         plumber_bbox: (x0, top, x1, bottom) in pdfplumber coordinates.
-        pikepdf_page: The pikepdf page object to read CropBox/MediaBox from.
+        page: The natural-pdf Page the bbox belongs to.
 
     Returns:
-        (pdf_x0, pdf_y0, pdf_x1, pdf_y1) in PDF coordinate space where y0 < y1.
+        (pdf_x0, pdf_y0, pdf_x1, pdf_y1) in PDF user space, y0 < y1. The page's
+        MediaBox origin and /Rotate are accounted for.
     """
-    # Get the effective page box (CropBox if present, else MediaBox)
-    if "/CropBox" in pikepdf_page:
-        page_box = pikepdf_page.CropBox
-    else:
-        page_box = pikepdf_page.MediaBox
-    box_x0, box_y0, box_x1, box_y1 = [float(c) for c in page_box]
+    from natural_pdf.core.page_frame import PageFrame
 
-    plumber_x0, plumber_top, plumber_x1, plumber_bottom = plumber_bbox
-
-    # pdfplumber coords are relative to top-left of the effective page box
-    # PDF coords have origin at bottom-left
-    pdf_x0 = plumber_x0 + box_x0
-    pdf_x1 = plumber_x1 + box_x0
-    pdf_y0 = box_y1 - plumber_bottom  # bottom in pdfplumber -> low-y in PDF
-    pdf_y1 = box_y1 - plumber_top  # top in pdfplumber -> high-y in PDF
-
-    return (pdf_x0, pdf_y0, pdf_x1, pdf_y1)
+    return PageFrame.for_page(page).to_user(plumber_bbox)
 
 
 def _append_content_stream(pikepdf_page, new_stream):
@@ -257,12 +243,23 @@ def create_region_pdf(
                     f"({len(source_doc.pages)} pages)."
                 )
 
+            # Export what the region's preview shows: only the page's visible
+            # area (CropBox), seen with the view's rotation.
+            from natural_pdf.core.page_frame import PageFrame
+
+            frame = PageFrame.for_page(page)
+            visible_bbox = frame.clip_to_visible(plumber_bbox)
+            if visible_bbox is None:
+                raise ValueError(f"Invalid crop bounds: {plumber_bbox}")
+
             # Copy the source page into the target document
             target_doc.pages.append(source_doc.pages[page_index])
             target_page = target_doc.pages[-1]
+            # A Page.rotate() view has a different /Rotate than the file page.
+            target_page.Rotate = frame.rotation
 
             # Translate pdfplumber bbox to PDF coordinates
-            pdf_bbox = _translate_bbox_to_pdf_coords(plumber_bbox, target_page)
+            pdf_bbox = _translate_bbox_to_pdf_coords(visible_bbox, page)
 
             if method == "crop":
                 # Set CropBox to the region bounds
@@ -338,7 +335,7 @@ def create_exclusion_aware_pdf(
             all_rects = []
             for exc_region in exclusion_regions:
                 exc_bbox = exc_region.bbox  # (x0, top, x1, bottom) in pdfplumber coords
-                pdf_bbox = _translate_bbox_to_pdf_coords(exc_bbox, target_page)
+                pdf_bbox = _translate_bbox_to_pdf_coords(exc_bbox, page)
                 # Each exclusion becomes a single rectangle to white out
                 rx0, ry0, rx1, ry1 = pdf_bbox
                 w = rx1 - rx0

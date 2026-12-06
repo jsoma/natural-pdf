@@ -639,9 +639,38 @@ def merge_images_with_legend(
     return merged
 
 
+def _open_pdfium_page(page):
+    """Open the pdfium document and page behind a natural-pdf or pdfplumber page.
+
+    Call with ``pdf_render_lock`` held; the caller closes both.
+    """
+    plumber_page = getattr(page, "_page", page)
+    pdf = plumber_page.pdf
+    if getattr(pdf, "path", None):
+        src = pdf.path
+    else:
+        pdf.stream.seek(0)
+        src = pdf.stream
+    doc = pypdfium2.PdfDocument(src, password=getattr(pdf, "password", None))
+    return doc, doc.get_page(plumber_page.page_number - 1)
+
+
+def _extra_rotation(frame, pdf_page) -> int:
+    """Rotation to add to pdfium's render so it matches the page's /Rotate.
+
+    pypdfium2's ``render(rotation=...)`` is applied on top of the page's own
+    ``/Rotate``. A view made by ``Page.rotate()`` carries a different
+    ``/Rotate`` than the file, so render the difference.
+    """
+    return (frame.rotation - pdf_page.get_rotation()) % 360
+
+
 def render_plain_page(page, resolution):
     """
     Render a page to PIL Image using the specified resolution.
+
+    The image covers the page's visible area (``PageFrame.visible``): the
+    CropBox with ``/Rotate`` applied.
 
     Args:
         page: Page object to render
@@ -661,29 +690,38 @@ def render_plain_page(page, resolution):
     except Exception as exc:  # pragma: no cover - fall back to pdfium rendering
         logger.debug("render_plain_page fallback to pdfium due to %s", exc, exc_info=True)
 
+    return render_pdfium_page(page, resolution)
+
+
+def render_pdfium_page(page, resolution, antialias: bool = False):
+    """Render a page's visible area with pdfium, honouring the page's /Rotate.
+
+    ``page`` is a natural-pdf Page or a pdfplumber page, including a view made
+    by ``Page.rotate()`` whose /Rotate differs from the file's. The render
+    options match ``pdfplumber.Page.to_image``.
+    """
     if pypdfium2 is None:
         raise RuntimeError(
             "pypdfium2 is required to render pages. Install with `pip install pypdfium2`."
         )
 
+    from natural_pdf.core.page_frame import PageFrame
+
     with pdf_render_lock:
-        doc = pypdfium2.PdfDocument(page._page.pdf.stream)
-
-        pdf_page = doc[page.index]
-
-        # Convert resolution (DPI) to scale factor for pypdfium2
-        # PDF standard is 72 DPI, so scale = resolution / 72
-        scale_factor = resolution / 72.0
-
-        bitmap = pdf_page.render(
-            scale=scale_factor,
-        )
-        image = bitmap.to_pil().convert("RGB")
-
-        pdf_page.close()
-        doc.close()
-
-    return image
+        doc, pdf_page = _open_pdfium_page(page)
+        try:
+            bitmap = pdf_page.render(
+                scale=resolution / 72.0,
+                rotation=_extra_rotation(PageFrame.for_page(page), pdf_page),
+                no_smoothtext=not antialias,
+                no_smoothpath=not antialias,
+                no_smoothimage=not antialias,
+                prefer_bgrx=True,
+            )
+            return bitmap.to_pil().convert("RGB")
+        finally:
+            pdf_page.close()
+            doc.close()
 
 
 def _pdfium_crop_units_from_pixel_crop(pixel_amount: int, scale_factor: float) -> float:
@@ -727,28 +765,30 @@ def render_cropped_page(page, resolution, crop_bbox):
         raise DirectCropRenderUnsupportedError(
             "Page does not expose a pdfplumber page for direct crop rendering."
         )
+    if getattr(page._page, "page_obj", None) is None:
+        # Derived pages (such as rotated Region views) render through their own
+        # to_image(); the file's page is not what they show.
+        raise DirectCropRenderUnsupportedError("Derived pages use the full-page render path.")
 
+    from natural_pdf.core.page_frame import PageFrame
+
+    frame = PageFrame.for_page(page)
     scale_factor = resolution / 72.0
-    x0, top, x1, bottom = crop_bbox
+    x0, top, x1, bottom = frame.to_pixels(crop_bbox, scale_factor)
 
     with pdf_render_lock:
-        pdf = page._page.pdf
-        if getattr(pdf, "path", None):
-            src = pdf.path
-        else:
-            pdf.stream.seek(0)
-            src = pdf.stream
-
-        doc = pypdfium2.PdfDocument(src, password=getattr(pdf, "password", None))
-        pdf_page = doc.get_page(page._page.page_number - 1)
+        doc, pdf_page = _open_pdfium_page(page)
         try:
+            rotation = _extra_rotation(frame, pdf_page)
             src_width = math.ceil(pdf_page.get_width() * scale_factor)
             src_height = math.ceil(pdf_page.get_height() * scale_factor)
+            if rotation in (90, 270):
+                src_width, src_height = src_height, src_width
 
-            left_px = int(x0 * scale_factor)
-            top_px = int(top * scale_factor)
-            right_edge_px = int(x1 * scale_factor)
-            bottom_edge_px = int(bottom * scale_factor)
+            left_px = int(x0)
+            top_px = int(top)
+            right_edge_px = int(x1)
+            bottom_edge_px = int(bottom)
 
             left_px = max(0, min(left_px, src_width))
             top_px = max(0, min(top_px, src_height))
@@ -770,6 +810,7 @@ def render_cropped_page(page, resolution, crop_bbox):
 
             bitmap = pdf_page.render(
                 scale=scale_factor,
+                rotation=rotation,
                 crop=crop,
                 no_smoothtext=True,
                 no_smoothpath=True,

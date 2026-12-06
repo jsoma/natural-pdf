@@ -7,6 +7,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Protocol, Tupl
 
 from natural_pdf.core.ocr_converter import validate_classic_ocr_results, validate_ocr_image_size
 from natural_pdf.core.ocr_execution import protected_ocr_artifact_ids, register_ocr_artifacts
+from natural_pdf.core.page_frame import PageFrame
 from natural_pdf.exceptions import OCRError
 from natural_pdf.ocr.ocr_provider import (
     normalize_ocr_options,
@@ -98,6 +99,14 @@ class OCRService:
         return resolved
 
     @staticmethod
+    def _page_frame(host) -> Optional[PageFrame]:
+        """The host page's coordinate frame, or None for hosts without a PDF page."""
+        page = getattr(host, "page", host)
+        if getattr(getattr(page, "_page", None), "bbox", None) is None:
+            return None
+        return PageFrame.for_page(page)
+
+    @staticmethod
     def _resolve_crop_bbox(
         host, render_kwargs: Optional[Dict[str, Any]]
     ) -> Optional[Tuple[float, float, float, float]]:
@@ -111,6 +120,18 @@ class OCRService:
             and all(isinstance(coord, (int, float)) for coord in crop_bbox)
         ):
             resolved = tuple(float(coord) for coord in crop_bbox)
+
+            # OCR sees only the rendered area of the page, so clip to it.
+            frame = OCRService._page_frame(host)
+            if frame is not None:
+                vx0, vtop, vx1, vbottom = frame.visible
+                x0, y0, x1, y1 = resolved
+                return (
+                    max(vx0, min(vx1, x0)),
+                    max(vtop, min(vbottom, y0)),
+                    max(vx0, min(vx1, x1)),
+                    max(vtop, min(vbottom, y1)),
+                )
 
             page = getattr(host, "page", host)
             page_width = getattr(page, "width", None)
@@ -159,7 +180,8 @@ class OCRService:
         page = getattr(host, "page", host)
         page_width = float(getattr(page, "width", 0.0) or 0.0)
         page_height = float(getattr(page, "height", 0.0) or 0.0)
-        clip = crop_bbox or (0.0, 0.0, page_width, page_height)
+        frame = cls._page_frame(host)
+        clip = crop_bbox or (frame.visible if frame else (0.0, 0.0, page_width, page_height))
         clip_x0, clip_y0, clip_x1, clip_y1 = clip
 
         normalized = set()
@@ -246,6 +268,11 @@ class OCRService:
     ) -> Tuple[float, float]:
         if crop_bbox is not None:
             return crop_bbox[2] - crop_bbox[0], crop_bbox[3] - crop_bbox[1]
+        frame = OCRService._page_frame(host)
+        if frame is not None and host is getattr(host, "page", host):
+            # A full-page render covers the page's visible area.
+            x0, top, x1, bottom = frame.visible
+            return x1 - x0, bottom - top
         page = getattr(host, "page", host)
         return (
             float(getattr(host, "width", None) or getattr(page, "width", 0.0) or 0.0),
@@ -256,6 +283,9 @@ class OCRService:
     def _resolve_offsets(cls, host, render_kwargs: Optional[Dict[str, Any]]) -> Tuple[float, float]:
         crop_bbox = cls._resolve_crop_bbox(host, render_kwargs)
         if crop_bbox is None:
+            frame = cls._page_frame(host)
+            if frame is not None and host is getattr(host, "page", host):
+                return frame.visible[0], frame.visible[1]
             return 0.0, 0.0
         return crop_bbox[0], crop_bbox[1]
 

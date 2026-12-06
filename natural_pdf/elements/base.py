@@ -747,10 +747,13 @@ class DirectionalMixin:
         new_x1 = float(new_x1)
         new_top = float(new_top)
         new_bottom = float(new_bottom)
-        new_x0 = max(0, new_x0)
-        new_top = max(0, new_top)
-        new_x1 = min(host.page.width, new_x1)
-        new_bottom = min(host.page.height, new_bottom)
+        page_x0, page_top, page_x1, page_bottom = getattr(
+            host.page, "_bounds", (0.0, 0.0, host.page.width, host.page.height)
+        )
+        new_x0 = max(page_x0, new_x0)
+        new_top = max(page_top, new_top)
+        new_x1 = min(page_x1, new_x1)
+        new_bottom = min(page_bottom, new_bottom)
 
         # Ensure coordinates are valid (x0 <= x1, top <= bottom)
         if new_x0 > new_x1:
@@ -1562,15 +1565,21 @@ class Element(
                 elif isinstance(crop, (int, float)):
                     # Add padding around element
                     padding = float(crop)
+                    page_x0, page_top, page_x1, page_bottom = getattr(
+                        self.page, "_bounds", (0.0, 0.0, self.page.width, self.page.height)
+                    )
                     spec.crop_bbox = (
-                        max(0, x0 - padding),
-                        max(0, y0 - padding),
-                        min(self.page.width, x1 + padding),
-                        min(self.page.height, y1 + padding),
+                        max(page_x0, x0 - padding),
+                        max(page_top, y0 - padding),
+                        min(page_x1, x1 + padding),
+                        min(page_bottom, y1 + padding),
                     )
                 elif crop == "wide":
                     # Full page width, cropped vertically to element
-                    spec.crop_bbox = (0, y0, self.page.width, y1)
+                    page_x0, _, page_x1, _ = getattr(
+                        self.page, "_bounds", (0.0, 0.0, self.page.width, self.page.height)
+                    )
+                    spec.crop_bbox = (page_x0, y0, page_x1, y1)
                 elif isinstance(crop, Region):
                     # Crop to another region's bounds
                     spec.crop_bbox = crop.bbox

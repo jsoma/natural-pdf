@@ -427,6 +427,7 @@ class FlowRegion(
                 height=page.height,
                 crop=crop,
                 crop_bbox=crop_bbox,
+                origin=getattr(page, "_bounds", (0.0, 0.0))[:2],
                 content_bbox_fn=union_bbox,
             )
 

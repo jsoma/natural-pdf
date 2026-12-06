@@ -372,6 +372,7 @@ class Page(
             height=self.height,
             crop=crop,
             crop_bbox=crop_bbox,
+            origin=getattr(self, "_bounds", (0.0, 0.0))[:2],
             content_bbox_fn=ensure_content_bbox,
         )
 
@@ -418,7 +419,7 @@ class Page(
 
     def to_region(self) -> Region:
         """Return a Region covering the full page."""
-        return self.region(0, 0, self.width, self.height)
+        return self.region(*self._bounds)
 
     qa_target = "page"
 
@@ -488,6 +489,19 @@ class Page(
     def height(self) -> float:
         """Get page height."""
         return self._page.height
+
+    @property
+    def _bounds(self) -> Tuple[float, float, float, float]:
+        """Page bounds in element coordinates.
+
+        Usually ``(0, 0, width, height)``. A MediaBox with a non-zero origin
+        moves the origin, possibly to negative x or y.
+        """
+        bbox = getattr(self._page, "bbox", None)
+        if bbox is None:
+            return (0.0, 0.0, float(self.width), float(self.height))
+        x0, top, x1, bottom = (float(v) for v in bbox)
+        return (x0, top, x1, bottom)
 
     @property
     def _highlighter(self) -> "HighlightingService":
@@ -1186,7 +1200,7 @@ class Page(
     def _full_page_region(self) -> "Region":
         """Convenience helper that returns a Region covering the entire page."""
 
-        return self.create_region(0, 0, self.width, self.height)
+        return self.create_region(*self._bounds)
 
     def region(
         self,
@@ -1231,20 +1245,22 @@ class Page(
         # based on page dimensions.  X-axis params (left, right, width) use
         # page.width; Y-axis params (top, bottom, height) use page.height.
 
-        def _pct_to_abs(val, axis: str):
+        page_x0, page_top, page_x1, page_bottom = self._bounds
+
+        def _pct_to_abs(val, axis: str, origin: float = 0.0):
             if isinstance(val, str) and val.strip().endswith("%"):
                 try:
                     pct = float(val.strip()[:-1]) / 100.0
                 except ValueError:
                     return val  # leave unchanged if not a number
-                return pct * (self.width if axis == "x" else self.height)
+                return origin + pct * (self.width if axis == "x" else self.height)
             return val
 
-        left = _pct_to_abs(left, "x")
-        right = _pct_to_abs(right, "x")
+        left = _pct_to_abs(left, "x", page_x0)
+        right = _pct_to_abs(right, "x", page_x0)
         width = _pct_to_abs(width, "x")
-        top = _pct_to_abs(top, "y")
-        bottom = _pct_to_abs(bottom, "y")
+        top = _pct_to_abs(top, "y", page_top)
+        bottom = _pct_to_abs(bottom, "y", page_top)
         height = _pct_to_abs(height, "y")
 
         is_width_numeric = isinstance(width, (int, float))
@@ -1272,9 +1288,9 @@ class Page(
                 final_bottom = top + height
             elif bottom is not None:
                 final_top = bottom - height
-            else:  # Neither top nor bottom provided, default top to 0
-                final_top = 0
-                final_bottom = height
+            else:  # Neither top nor bottom provided, start at the page top
+                final_top = page_top
+                final_bottom = page_top + height
 
         # Width calculations (numeric only)
         if is_width_numeric:
@@ -1282,24 +1298,24 @@ class Page(
                 final_right = left + width
             elif right is not None:
                 final_left = right - width
-            else:  # Neither left nor right provided, default left to 0
-                final_left = 0
-                final_right = width
+            else:  # Neither left nor right provided, start at the page's left edge
+                final_left = page_x0
+                final_right = page_x0 + width
 
         # Only default coordinates if they weren't set by dimension calculation
         if final_top is None:
-            final_top = 0.0
+            final_top = page_top
         if final_bottom is None:
             # Check if bottom should have been set by height calc
             if height is None or top is None:
-                final_bottom = float(self.height)
+                final_bottom = page_bottom
 
         if final_left is None:
-            final_left = 0.0
+            final_left = page_x0
         if final_right is None:
             # Check if right should have been set by width calc
             if not is_width_numeric or left is None:
-                final_right = float(self.width)
+                final_right = page_x1
 
         if final_top is None or final_bottom is None or final_left is None or final_right is None:
             raise ValueError("Unable to resolve region coordinates.")
@@ -1311,14 +1327,14 @@ class Page(
 
         if width_mode == "full":
             # Override left/right if mode is full
-            final_left = 0
-            final_right = self.width
+            final_left = page_x0
+            final_right = page_x1
 
         # Ensure coordinates are within page bounds (clamp)
-        final_left = max(0.0, final_left)
-        final_top = max(0.0, final_top)
-        final_right = min(float(self.width), final_right)
-        final_bottom = min(float(self.height), final_bottom)
+        final_left = max(page_x0, final_left)
+        final_top = max(page_top, final_top)
+        final_right = min(page_x1, final_right)
+        final_bottom = min(page_bottom, final_bottom)
 
         # Ensure valid box (x0<=x1, top<=bottom)
         if final_left > final_right:
@@ -1417,7 +1433,7 @@ class Page(
             # If target not found, return a default region (full page)
             from natural_pdf.elements.region import Region
 
-            return Region(self, (0, 0, self.width, self.height))
+            return Region(self, self._bounds)
 
         # Create a region from the top of the page to the target
         from natural_pdf.elements.region import Region
@@ -1426,12 +1442,13 @@ class Page(
         target_top = getattr(target, "top", 0)
         target_bottom = getattr(target, "bottom", self.height)
 
+        x0, page_top, x1, _ = self._bounds
         if include_endpoint:
             # Include the target element
-            region = Region(self, (0, 0, self.width, target_bottom))
+            region = Region(self, (x0, page_top, x1, target_bottom))
         else:
             # Up to the target element
-            region = Region(self, (0, 0, self.width, target_top))
+            region = Region(self, (x0, page_top, x1, target_top))
 
         region.end_element = cast(Element, target)
         return region
@@ -1501,11 +1518,13 @@ class Page(
             raise RuntimeError("Cannot rotate page: parent PDF is not initialized.")
 
         # Clone the underlying pdfminer page so we don't mutate shared state.
+        # The view's /Rotate composes with the page's existing rotation.
+        composed_angle = (int(getattr(self._page, "rotation", 0) or 0) + resolved_angle) % 360
         cloned_pdfminer_page = copy.copy(self._page.page_obj)
         cloned_attrs = dict(getattr(cloned_pdfminer_page, "attrs", {}))
-        cloned_attrs["Rotate"] = resolved_angle
+        cloned_attrs["Rotate"] = composed_angle
         cloned_pdfminer_page.attrs = cloned_attrs
-        cloned_pdfminer_page.rotate = resolved_angle
+        cloned_pdfminer_page.rotate = composed_angle
 
         # Rebuild a pdfplumber Page with the new rotation baked in.
         doctop = getattr(self._page, "initial_doctop", 0)
@@ -1516,9 +1535,8 @@ class Page(
             initial_doctop=doctop,
         )
 
-        # Override to_image so rendering matches the rotated layout.
-        orig_to_image = rotated_plumber_page.to_image
-
+        # Override to_image so rendering matches the rotated layout. pdfium
+        # applies the file's /Rotate; render the composed rotation instead.
         def rotated_to_image(
             self_page,
             resolution: Optional[Union[int, float]] = None,
@@ -1528,33 +1546,23 @@ class Page(
             force_mediabox: bool = False,
         ):
             from pdfplumber.display import PageImage
-            from PIL import Image as PILImage
 
-            base_img = orig_to_image(
-                resolution=resolution,
-                width=width,
-                height=height,
-                antialias=antialias,
-                force_mediabox=force_mediabox,
-            )
+            from natural_pdf.utils.visualization import render_pdfium_page
 
-            pil_base = base_img.original if hasattr(base_img, "original") else base_img
-
-            if resolved_angle == 90:
-                rotated = pil_base.transpose(PILImage.ROTATE_270)  # clockwise
-            elif resolved_angle == 180:
-                rotated = pil_base.transpose(PILImage.ROTATE_180)
-            elif resolved_angle == 270:
-                rotated = pil_base.transpose(PILImage.ROTATE_90)  # counterclockwise
-            else:
-                rotated = pil_base
-
+            visible_width = self_page.cropbox[2] - self_page.cropbox[0]
+            visible_height = self_page.cropbox[3] - self_page.cropbox[1]
+            if resolution is None:
+                if width is not None:
+                    resolution = 72 * width / visible_width
+                elif height is not None:
+                    resolution = 72 * height / visible_height
+                else:
+                    resolution = getattr(self_page.pdf, "resolution", None) or 72
+            image = render_pdfium_page(self_page, resolution, antialias=antialias)
             return PageImage(
                 self_page,
-                original=rotated.convert("RGB"),
-                resolution=getattr(base_img, "resolution", None)
-                or resolution
-                or getattr(self_page.pdf, "resolution", 72),
+                original=image,
+                resolution=resolution,
                 antialias=antialias,
                 force_mediabox=force_mediabox,
             )
@@ -1625,10 +1633,7 @@ class Page(
     ) -> ExtractedText:
         """Acquire and render this page's untransformed spatial text."""
 
-        full_page = Region(
-            self,
-            (0.0, 0.0, self.width, self.height),
-        )
+        full_page = Region(self, self._bounds)
         spatial_input = full_page._spatial_text_input(
             apply_exclusions=apply_exclusions,
             source=self,
@@ -1998,7 +2003,7 @@ class Page(
         Returns:
             Self for method chaining.
         """
-        target_bbox = bbox if bbox is not None else (0, 0, self.width, self.height)
+        target_bbox = bbox if bbox is not None else self._bounds
         self._highlighter.add(
             page_index=self.index,
             bbox=target_bbox,
@@ -2232,7 +2237,7 @@ class Page(
             ValueError: Propagated from Region.get_section_between for invalid inputs.
         """
         # Create a full-page region to operate within
-        page_region = self.create_region(0, 0, self.width, self.height)
+        page_region = self.create_region(*self._bounds)
 
         # Delegate to the region's method
         return page_region.get_section_between(
@@ -2244,7 +2249,7 @@ class Page(
 
     def split(self, divider, **kwargs: Any) -> "ElementCollection[Region]":
         """Divide the page into sections based on the provided divider elements."""
-        base_region = self.create_region(0, 0, self.width, self.height)
+        base_region = self.create_region(*self._bounds)
         return base_region.split(divider, **kwargs)
 
     def get_sections(
@@ -2263,7 +2268,7 @@ class Page(
             x0, top, x1, bottom = bounding_box
             base_region = self.create_region(x0, top, x1, bottom)
         else:
-            base_region = self.create_region(0, 0, self.width, self.height)
+            base_region = self.create_region(*self._bounds)
 
         return base_region.get_sections(
             start_elements=start_elements,

@@ -34,6 +34,16 @@ def _real(name: str, value: object, *, positive: bool = False) -> float:
     return result
 
 
+def _coordinate(name: str, value: object) -> float:
+    """A finite real coordinate; pages with an offset MediaBox have negative ones."""
+    if isinstance(value, bool) or not isinstance(value, Real):
+        raise TypeError(f"{name} must be a real number")
+    result = float(value)
+    if not math.isfinite(result):
+        raise ValueError(f"{name} must be finite")
+    return result
+
+
 def _optional_real(name: str, value: object, *, positive: bool = False) -> float | None:
     if value is None:
         return None
@@ -137,7 +147,9 @@ class SourceTextSegment:
         if self.bbox is not None:
             if len(self.bbox) != 4:
                 raise ValueError("bbox must contain exactly four coordinates")
-            bbox = tuple(_real(f"bbox[{index}]", value) for index, value in enumerate(self.bbox))
+            bbox = tuple(
+                _coordinate(f"bbox[{index}]", value) for index, value in enumerate(self.bbox)
+            )
             object.__setattr__(self, "bbox", bbox)
 
 
@@ -212,7 +224,9 @@ class SpatialTextInput:
         if self.bbox is not None:
             if len(self.bbox) != 4:
                 raise ValueError("bbox must contain exactly four coordinates")
-            bbox = tuple(_real(f"bbox[{index}]", value) for index, value in enumerate(self.bbox))
+            bbox = tuple(
+                _coordinate(f"bbox[{index}]", value) for index, value in enumerate(self.bbox)
+            )
             object.__setattr__(self, "bbox", bbox)
 
 

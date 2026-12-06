@@ -81,7 +81,9 @@ def test_region_apply_ocr_respects_crop_offsets(monkeypatch):
     pdf = npdf.PDF("pdfs/tiny-ocr.pdf", text_layer=False)
     try:
         page = pdf.pages[0]
-        region = page.create_region(100, 150, 220, 260)
+        # tiny-ocr.pdf has a CropBox (visible area x 96..517, top 255..453);
+        # keep the region inside it so the OCR image covers the whole region.
+        region = page.create_region(120, 280, 240, 390)
 
         region.apply_ocr(engine=name, resolution=72)
 

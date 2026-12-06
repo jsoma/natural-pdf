@@ -356,6 +356,7 @@ def create_annotated_pdf(
             page_annotations[page.index].append(
                 {
                     "bbox": bbox,
+                    "page": page,
                     "rgb": pastel_rgb,
                     "alpha": pdf_alpha,
                     "field_name": field_name,
@@ -414,7 +415,7 @@ def create_annotated_pdf(
                 target_page.Annots = annots
 
             for info in annots_info:
-                pdf_bbox = _translate_bbox_to_pdf_coords(info["bbox"], target_page)
+                pdf_bbox = _translate_bbox_to_pdf_coords(info["bbox"], info["page"])
                 pdf_x0, pdf_y0, pdf_x1, pdf_y1 = pdf_bbox
 
                 r, g, b = info["rgb"]

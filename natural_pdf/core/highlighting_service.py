@@ -15,6 +15,7 @@ if TYPE_CHECKING:  # pragma: no cover
 else:  # pragma: no cover - runtime fallback
     Page = Any  # type: ignore[assignment]
 
+from natural_pdf.core.page_frame import PageFrame
 from natural_pdf.core.render_spec import ColorInput, RenderSpec
 from natural_pdf.elements.base import extract_bbox
 
@@ -108,6 +109,7 @@ def render_ocr_overlay(
     page: "Page",
     base_image: Image.Image,
     scale_factor: float,
+    origin: Optional[Tuple[float, float]] = None,
 ) -> Image.Image:
     """Render OCR text elements onto an image.
 
@@ -117,6 +119,8 @@ def render_ocr_overlay(
         page: The Page object to read OCR elements from.
         base_image: The RGBA image to composite onto.
         scale_factor: Scale factor from PDF coordinates to pixel coordinates.
+        origin: Page-space top-left of ``base_image``. Defaults to the page's
+            rendered area (a full-page render).
 
     Returns:
         A new RGBA image with OCR text composited on top.
@@ -138,12 +142,9 @@ def render_ocr_overlay(
     # Find a suitable font path (cached at module level)
     font_path = _get_font_path()
 
+    frame = PageFrame.for_page(page)
     for element in ocr_elements:
-        x0, top, x1, bottom = element.bbox
-        x0_s = x0 * scale_factor
-        top_s = top * scale_factor
-        x1_s = x1 * scale_factor
-        bottom_s = bottom * scale_factor
+        x0_s, top_s, x1_s, bottom_s = frame.to_pixels(element.bbox, scale_factor, origin)
         box_w, box_h = x1_s - x0_s, bottom_s - top_s
 
         if box_h <= 0:
@@ -893,17 +894,27 @@ class HighlightingService:
         # Get base page image. For cropped specs, ask pypdfium to rasterize the
         # exact current crop rectangle directly; fall back only when the page
         # shape cannot support the fast path.
-        page_image = None
+        # Renders cover the page's visible area (its CropBox); clip the crop to
+        # it so pixel offsets below match the image that comes back.
+        frame = PageFrame.for_page(page)
+        crop_bbox = None
         if spec.crop_bbox:
+            crop_bbox = frame.clip_to_visible(spec.crop_bbox)
+            if crop_bbox is None:
+                raise ValueError(f"Invalid crop bounds: {spec.crop_bbox}")
+        origin = crop_bbox[:2] if crop_bbox else frame.visible[:2]
+
+        page_image = None
+        if crop_bbox:
             try:
                 logger.debug(
                     "Calling render_cropped_page with page=%s, resolution=%s, crop_bbox=%s",
                     page,
                     actual_resolution,
-                    spec.crop_bbox,
+                    crop_bbox,
                 )
                 page_image = render_cropped_page(
-                    page, resolution=actual_resolution, crop_bbox=spec.crop_bbox
+                    page, resolution=actual_resolution, crop_bbox=crop_bbox
                 )
             except DirectCropRenderUnsupportedError as exc:
                 logger.debug(
@@ -921,8 +932,8 @@ class HighlightingService:
                 raise RuntimeError(f"render_plain_page returned None for page {page}")
 
             # Apply crop if specified
-            if spec.crop_bbox:
-                page_image = self._crop_image(page_image, spec.crop_bbox, page, scale_factor)
+            if crop_bbox:
+                page_image = self._crop_image(page_image, crop_bbox, page, scale_factor)
 
         ocr_exclusion_bboxes = kwargs.pop("ocr_exclusion_bboxes", None)
         if ocr_exclusion_bboxes:
@@ -930,7 +941,7 @@ class HighlightingService:
                 page_image,
                 ocr_exclusion_bboxes,
                 scale_factor=scale_factor,
-                crop_offset=spec.crop_bbox[:2] if spec.crop_bbox else None,
+                crop_offset=origin,
             )
 
         # Apply highlights if any
@@ -943,12 +954,12 @@ class HighlightingService:
                 labels=labels,
                 label_format=label_format,
                 spec_index=spec_index,
-                crop_offset=spec.crop_bbox[:2] if spec.crop_bbox else None,
+                crop_offset=origin,
             )
 
         # Apply OCR overlay (after highlights, before legend)
         if render_ocr:
-            page_image = render_ocr_overlay(page, page_image, scale_factor)
+            page_image = render_ocr_overlay(page, page_image, scale_factor, origin)
 
         # Resize content to target width BEFORE adding legend so the legend
         # stays at its natural (readable) size regardless of the requested width.
@@ -1058,15 +1069,9 @@ class HighlightingService:
         page: "Page",
         scale_factor: float,
     ) -> Image.Image:
-        """Crop an image to the specified bbox."""
-        # Convert PDF coordinates to pixel coordinates
-        x0, y0, x1, y1 = crop_bbox
-        pixel_bbox = (
-            int(x0 * scale_factor),
-            int(y0 * scale_factor),
-            int(x1 * scale_factor),
-            int(y1 * scale_factor),
-        )
+        """Crop a full-page render to the specified page-space bbox."""
+        x0, y0, x1, y1 = PageFrame.for_page(page).to_pixels(crop_bbox, scale_factor)
+        pixel_bbox = (int(x0), int(y0), int(x1), int(y1))
 
         # Ensure valid crop bounds
         pixel_bbox = (
@@ -1129,20 +1134,9 @@ class HighlightingService:
                 if color is None:
                     color = self._color_manager.get_color(label=label, force_cycle=False)
 
-            # Calculate offset for cropped images
-            offset_x = 0
-            offset_y = 0
-            if crop_offset:
-                offset_x = crop_offset[0] * scale_factor
-                offset_y = crop_offset[1] * scale_factor
-
-            # Add pdfplumber page offset for coordinate translation
-            page_offset_x = 0
-            page_offset_y = 0
-            if hasattr(page, "_page") and hasattr(page._page, "bbox"):
-                # PDFPlumber page bbox might have negative offsets
-                page_offset_x = -page._page.bbox[0]
-                page_offset_y = -page._page.bbox[1]
+            # Page-space top-left of the image: the crop box for cropped
+            # renders, otherwise the page's rendered (visible) area.
+            offset_x, offset_y = crop_offset or PageFrame.for_page(page).visible[:2]
 
             # Draw the highlight
             border_color = (color[0], color[1], color[2], BORDER_ALPHA)
@@ -1162,8 +1156,8 @@ class HighlightingService:
                 # Scale polygon points and apply offset
                 scaled_polygon = [
                     (
-                        (p[0] + page_offset_x) * scale_factor - offset_x,
-                        (p[1] + page_offset_y) * scale_factor - offset_y,
+                        (p[0] - offset_x) * scale_factor,
+                        (p[1] - offset_y) * scale_factor,
                     )
                     for p in polygon
                 ]
@@ -1182,10 +1176,10 @@ class HighlightingService:
                 # Scale bbox and apply offset
                 x0, y0, x1, y1 = bbox
                 scaled_bbox = [
-                    (x0 + page_offset_x) * scale_factor - offset_x,
-                    (y0 + page_offset_y) * scale_factor - offset_y,
-                    (x1 + page_offset_x) * scale_factor - offset_x,
-                    (y1 + page_offset_y) * scale_factor - offset_y,
+                    (x0 - offset_x) * scale_factor,
+                    (y0 - offset_y) * scale_factor,
+                    (x1 - offset_x) * scale_factor,
+                    (y1 - offset_y) * scale_factor,
                 ]
                 draw.rectangle(
                     scaled_bbox,
