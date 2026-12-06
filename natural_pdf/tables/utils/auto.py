@@ -4,13 +4,8 @@ from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from statistics import median
 
-from natural_pdf.tables.utils import plumber_index
-from natural_pdf.tables.utils.plumber import (
-    _extract_tables_via_regions,
-    crop_page_to_region,
-    filter_page_for_exclusions,
-    process_tables_with_rtl,
-)
+from natural_pdf.tables.utils.common import tables_have_content
+from natural_pdf.tables.utils.plumber import extract_tables_plumber, process_tables_with_rtl
 
 
 def _tabular(rows):
@@ -125,46 +120,14 @@ def _text_grid(words):
     return rows if _tabular(rows) else []
 
 
-def _cuts_word(table, words):
-    """Index cell borders; check only borders inside each word's extent."""
-    vertical = defaultdict(set)
-    horizontal = defaultdict(set)
-    for x0, top, x1, bottom in table.cells:
-        for x in (x0, x1):
-            vertical[x].add((top, bottom))
-        for y in (top, bottom):
-            horizontal[y].add((x0, x1))
-    xs, ys = sorted(vertical), sorted(horizontal)
-    for word in words:
-        borders_x = xs[bisect_right(xs, word.x0) : bisect_left(xs, word.x1)]
-        borders_y = ys[bisect_right(ys, word.top) : bisect_left(ys, word.bottom)]
-        if not borders_x and not borders_y:
-            continue
-        # pdfplumber assigns glyphs to cells by their centers. An ascender
-        # or descender can cross a rule while the word stays in one cell.
-        # Adjacent form markers can be grouped into a single symbol run
-        # across cells. Keep the ruled grid and its individual markers.
-        if not any(char.isalnum() for char in word.text):
-            continue
-        chars = word.chars
-        if chars:
-            centers_x = [(c.x0 + c.x1) / 2 for c in chars]
-            centers_y = [(c.top + c.bottom) / 2 for c in chars]
-            left, right = min(centers_x), max(centers_x)
-            top, bottom = min(centers_y), max(centers_y)
-        else:
-            # Replacement text can have a word box without glyph geometry.
-            left, right, top, bottom = word.x0, word.x1, word.top, word.bottom
-        for x in borders_x:
-            if left < x <= right and any(a <= bottom and top < b for a, b in vertical[x]):
-                return True
-        for y in borders_y:
-            if top < y <= bottom and any(a <= right and left < b for a, b in horizontal[y]):
-                return True
-    return False
-
-
 def extract_auto_tables(region, *, apply_exclusions):
+    ruled = extract_tables_plumber(
+        region,
+        table_settings={"vertical_strategy": "lines", "horizontal_strategy": "lines"},
+        apply_exclusions=apply_exclusions,
+    )
+    if tables_have_content(ruled):
+        return ruled
     page = region.page
 
     def contains_center(box, element):
@@ -191,23 +154,5 @@ def extract_auto_tables(region, *, apply_exclusions):
     if apply_exclusions:
         words = page._filter_elements_by_exclusions(words)
 
-    ruled = []
-    if page._page.edges:
-        base = filter_page_for_exclusions(region, page._page, apply_exclusions=apply_exclusions)
-        cropped = crop_page_to_region(base, region.bbox)
-        if cropped is not None:
-            for table in plumber_index.find_tables(cropped):
-                if _cuts_word(table, words):
-                    continue
-                if replacements:
-                    rows = _extract_tables_via_regions(
-                        [table], page, apply_exclusions=apply_exclusions
-                    )[0]
-                else:
-                    rows = plumber_index.extract_table_text(table)
-                if _tabular(rows):
-                    ruled.append(rows)
-    if ruled:
-        return process_tables_with_rtl(region, ruled)
     rows = _text_grid(words)
     return process_tables_with_rtl(region, [rows]) if rows else []

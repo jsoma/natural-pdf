@@ -142,3 +142,13 @@ def test_auto_preserves_ruled_tables_with_touching_text(filename, shape):
     with PDF(f"pdfs/{filename}") as pdf:
         tables = pdf[0].extract_tables()
         assert shape in [(len(table), max(map(len, table))) for table in tables]
+
+
+
+@pytest.mark.parametrize("name", ["multipage-multicol", "multipage-table"])
+def test_auto_preserves_recipe_table(name):
+    with PDF(f"pdfs/{name}.pdf") as pdf:
+        page = pdf[0]
+        ruled = list(page.extract_table(method="lattice"))
+        assert len(ruled) == 8
+        assert list(page.extract_table()) == ruled
