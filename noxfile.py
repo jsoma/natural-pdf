@@ -101,8 +101,9 @@ def test_minimal(session):
 
 def _install_full(session):
     """Install the package, test extras and every optional package."""
-    # Install the main package with test dependencies first
-    session.install(".[test]")
+    # Install the main package with test dependencies first. `export` brings pikepdf
+    # (page-frame fixtures); rapidocr is the default OCR engine the slow OCR tests run.
+    session.install(".[test,export]", "rapidocr>=3.10,<4")
 
     # On Windows in CI, pre-install torch from official PyTorch wheel to avoid DLL issues
     if sys.platform.startswith("win") and "GITHUB_ACTIONS" in os.environ:
@@ -130,6 +131,8 @@ def test_full(session):
 def test_slow(session):
     """Nightly/release tier: only the tests marked slow."""
     _install_full(session)
+    # Fail loudly rather than let the slow OCR/page-frame tests skip.
+    session.run("python", "-c", "import rapidocr, pikepdf")
     session.run("pytest", "tests", "-n", "auto", "-m", "slow and not tutorial")
 
 
