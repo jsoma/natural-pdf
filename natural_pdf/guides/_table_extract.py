@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Literal, Optional, Union
 from uuid import uuid4
 
+from natural_pdf.core.exclusion_mixin import exclusion_evaluation_scope
 from natural_pdf.elements.element_collection import ElementCollection
 
 from ._targets import iter_page_regions, resolve_cleanup_pages
@@ -79,84 +80,86 @@ def extract_table_from_guides(
     if target_obj is None:
         raise ValueError("No target object available. Provide target parameter or context.")
 
-    options = dict(
-        method=method,
-        table_settings=table_settings,
-        use_ocr=use_ocr,
-        ocr_config=ocr_config,
-        text_options=text_options,
-        cell_extraction_func=cell_extraction_func,
-        cell_extract=cell_extract,
-        cell_overlap=cell_overlap,
-        cell_newlines=cell_newlines,
-        show_progress=show_progress,
-        content_filter=content_filter,
-        apply_exclusions=apply_exclusions,
-        structure_engine=structure_engine,
-    )
-    if isinstance(target_obj, (PageCollection, ElementCollection, list)):
-        return guides._extract_table_from_collection(
-            elements=target_obj,
-            source=source,
-            cell_padding=cell_padding,
-            include_outer_boundaries=include_outer_boundaries,
-            multi_page=multi_page,
-            header=header,
-            skip_repeating_headers=skip_repeating_headers,
-            **options,
+    # Every cell re-reads exclusions; evaluate each page's exclusions once.
+    with exclusion_evaluation_scope(target_obj):
+        options = dict(
+            method=method,
+            table_settings=table_settings,
+            use_ocr=use_ocr,
+            ocr_config=ocr_config,
+            text_options=text_options,
+            cell_extraction_func=cell_extraction_func,
+            cell_extract=cell_extract,
+            cell_overlap=cell_overlap,
+            cell_newlines=cell_newlines,
+            show_progress=show_progress,
+            content_filter=content_filter,
+            apply_exclusions=apply_exclusions,
+            structure_engine=structure_engine,
         )
-
-    cleanup_pages = resolve_cleanup_pages(target_obj)
-
-    has_verticals = len(guides.vertical) > 0
-    has_horizontals = len(guides.horizontal) > 0
-
-    if (has_verticals and not has_horizontals) or (has_horizontals and not has_verticals):
-        table_result = guides._extract_with_table_service(
-            target_obj,
-            verticals=list(guides.vertical) if has_verticals else None,
-            horizontals=list(guides.horizontal) if has_horizontals else None,
-            **options,
-        )
-
-        guides._assign_headers_from_rows(table_result, header)
-        return table_result
-
-    source = f"{source}_{uuid4().hex}"
-    try:
-        grid_result = guides.build_grid(
-            target=target_obj,
-            source=source,
-            cell_padding=cell_padding,
-            include_outer_boundaries=include_outer_boundaries,
-            multi_page=multi_page,
-        )
-
-        table_region = grid_result["regions"]["table"]
-        if table_region is None:
-            raise ValueError(
-                "No table region was created from the guides. Check that you have both vertical and horizontal guides."
+        if isinstance(target_obj, (PageCollection, ElementCollection, list)):
+            return guides._extract_table_from_collection(
+                elements=target_obj,
+                source=source,
+                cell_padding=cell_padding,
+                include_outer_boundaries=include_outer_boundaries,
+                multi_page=multi_page,
+                header=header,
+                skip_repeating_headers=skip_repeating_headers,
+                **options,
             )
 
-        from natural_pdf.flows.region import FlowRegion
+        cleanup_pages = resolve_cleanup_pages(target_obj)
 
-        if isinstance(table_region, FlowRegion):
-            table_region = list(table_region.constituent_regions)
-        tables = table_region if isinstance(table_region, list) else [table_region]
-        if not tables:
-            raise ValueError("No table regions were created from the guides.")
+        has_verticals = len(guides.vertical) > 0
+        has_horizontals = len(guides.horizontal) > 0
 
-        from natural_pdf.tables.result import TableResult
+        if (has_verticals and not has_horizontals) or (has_horizontals and not has_verticals):
+            table_result = guides._extract_with_table_service(
+                target_obj,
+                verticals=list(guides.vertical) if has_verticals else None,
+                horizontals=list(guides.horizontal) if has_horizontals else None,
+                **options,
+            )
 
-        combined = []
-        for table in tables:
-            result = guides._extract_with_table_service(table, **options)
-            extend_table_rows(combined, result, header, skip_repeating_headers)
-        table_result = TableResult(combined)
-        guides._assign_headers_from_rows(table_result, header)
-        return table_result
-    finally:
-        for page in cleanup_pages:
-            for region in iter_page_regions(page):
-                if region.source == source:
-                    page.remove_element(region, element_type="regions")
+            guides._assign_headers_from_rows(table_result, header)
+            return table_result
+
+        source = f"{source}_{uuid4().hex}"
+        try:
+            grid_result = guides.build_grid(
+                target=target_obj,
+                source=source,
+                cell_padding=cell_padding,
+                include_outer_boundaries=include_outer_boundaries,
+                multi_page=multi_page,
+            )
+
+            table_region = grid_result["regions"]["table"]
+            if table_region is None:
+                raise ValueError(
+                    "No table region was created from the guides. Check that you have both vertical and horizontal guides."
+                )
+
+            from natural_pdf.flows.region import FlowRegion
+
+            if isinstance(table_region, FlowRegion):
+                table_region = list(table_region.constituent_regions)
+            tables = table_region if isinstance(table_region, list) else [table_region]
+            if not tables:
+                raise ValueError("No table regions were created from the guides.")
+
+            from natural_pdf.tables.result import TableResult
+
+            combined = []
+            for table in tables:
+                result = guides._extract_with_table_service(table, **options)
+                extend_table_rows(combined, result, header, skip_repeating_headers)
+            table_result = TableResult(combined)
+            guides._assign_headers_from_rows(table_result, header)
+            return table_result
+        finally:
+            for page in cleanup_pages:
+                for region in iter_page_regions(page):
+                    if region.source == source:
+                        page.remove_element(region, element_type="regions")

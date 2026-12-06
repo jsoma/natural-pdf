@@ -26,7 +26,7 @@ from natural_pdf.analyzers.layout.pdfplumber_table_finder import find_text_based
 from natural_pdf.classification.accessors import ClassificationResultAccessorMixin
 from natural_pdf.core.context import PDFContext
 from natural_pdf.core.crop_utils import resolve_crop_bbox
-from natural_pdf.core.exclusion_mixin import ExclusionSpec
+from natural_pdf.core.exclusion_mixin import ExclusionSpec, exclusion_evaluation_scope
 from natural_pdf.core.geometry_mixin import RegionGeometryMixin
 from natural_pdf.core.interfaces import SupportsSections
 from natural_pdf.core.mixins import SinglePageContextMixin
@@ -1810,16 +1810,19 @@ class Region(
     ) -> ExtractedText:
         """Acquire and render this region's untransformed spatial text."""
 
-        return extract_spatial_text(
-            self._spatial_text_input(apply_exclusions=apply_exclusions, source=self),
-            layout=layout,
-        )
+        with exclusion_evaluation_scope(self):
+            spatial_input = self._spatial_text_input(
+                apply_exclusions=apply_exclusions, source=self
+            )
+        return extract_spatial_text(spatial_input, layout=layout)
 
     def extract_table(self, *args, **kwargs) -> TableResult:
-        return self.services.table.extract_table(self, *args, **kwargs)
+        with exclusion_evaluation_scope(self):
+            return self.services.table.extract_table(self, *args, **kwargs)
 
     def extract_tables(self, *args, **kwargs) -> "List[TableResult]":
-        return self.services.table.extract_tables(self, *args, **kwargs)
+        with exclusion_evaluation_scope(self):
+            return self.services.table.extract_tables(self, *args, **kwargs)
 
     def _get_extraction_content(self, using: str = "text", **kwargs) -> Any:
         """Internal helper for ExtractionService to gather region content."""

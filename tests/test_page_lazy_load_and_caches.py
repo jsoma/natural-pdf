@@ -6,6 +6,7 @@ import pytest
 
 import natural_pdf as npdf
 from natural_pdf.core.element_manager import ElementManager
+from natural_pdf.elements.element_collection import ElementCollection
 from natural_pdf.elements.text import TextElement
 
 PRACTICE = Path(__file__).resolve().parent.parent / "pdfs" / "01-practice.pdf"
@@ -164,5 +165,71 @@ def test_next_respects_exclusions_after_cache_is_warm():
         assert target.next() is None
         later = words[-1]
         assert later.prev() is _reference_next(later, prev=True)
+    finally:
+        pdf.close()
+
+
+def _counting_number_exclusion(calls):
+    def numbers(p):
+        calls["count"] += 1
+        return p.find_all(r'text:regex("^\d+$")')
+
+    return numbers
+
+
+def test_region_and_collection_extracts_run_callable_once_per_page():
+    pdf = npdf.PDF(str(PRACTICE))
+    try:
+        page = pdf.pages[0]
+        calls = {"count": 0}
+        page.add_exclusion(_counting_number_exclusion(calls))
+        region = page.region(top=0, bottom=page.height / 2)
+
+        region.extract_text()
+        assert calls["count"] == 1
+
+        calls["count"] = 0
+        region.extract_table()
+        assert calls["count"] == 1
+
+        calls["count"] = 0
+        halves = ElementCollection(
+            [region, page.region(top=page.height / 2, bottom=page.height)]
+        )
+        halves.extract_text()
+        assert calls["count"] == 1
+
+        # Each top-level call re-runs the callable.
+        calls["count"] = 0
+        region.extract_text()
+        region.extract_text()
+        assert calls["count"] == 2
+    finally:
+        pdf.close()
+
+
+def test_guides_extract_table_runs_callable_once_per_page():
+    from natural_pdf.guides import Guides
+
+    pdf = npdf.PDF(str(Path(__file__).resolve().parent.parent / "pdfs" / "24480polcompleted.pdf"))
+    try:
+        pages = pdf.pages[4:6]
+        calls = {"count": 0}
+        pdf.add_exclusion(_counting_number_exclusion(calls))
+        guide = Guides(pages[0])
+        guide.vertical.from_content(["Number", "Location", "Main Officer"], outer="last")
+        guide.horizontal.from_content(pages[0].find_all("text:starts-with(NF-)"))
+
+        calls["count"] = 0
+        guide.extract_table()
+        assert calls["count"] == 1
+
+        guide.horizontal.data = []
+        guide.horizontal.from_content(lambda p: p.find_all("text:starts-with(NF-)"))
+        calls["count"] = 0
+        guide.extract_table(pages)
+        # One run per page for table extraction, plus the per-page guide
+        # detection queries (a find_all per page).
+        assert calls["count"] == 2 * len(pages)
     finally:
         pdf.close()

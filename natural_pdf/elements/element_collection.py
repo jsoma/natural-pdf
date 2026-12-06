@@ -25,6 +25,7 @@ from natural_pdf.collections.mixins import ApplyMixin, DirectionalCollectionMixi
 
 # Add Visualizable import
 from natural_pdf.core.context import PDFContext
+from natural_pdf.core.exclusion_mixin import exclusion_evaluation_scope
 from natural_pdf.core.highlighter_utils import resolve_highlighter
 from natural_pdf.core.interfaces import SupportsBBox, SupportsElement, SupportsGeometry
 from natural_pdf.core.ocr_contracts import OCRRequest
@@ -737,6 +738,32 @@ class ElementCollection(
         """Yield members in stored order without sorting or deduplication."""
 
         return iter(self._elements)
+
+    def extract_text(
+        self,
+        *,
+        separator: str = " ",
+        newlines: bool | str = True,
+        whitespace: WhitespaceMode = "preserve",
+        strip: bool = True,
+        content_filter: ContentFilter | None = None,
+    ) -> str:
+        """Join selected textual contributions literally in stored order.
+
+        Empty and non-text contributions are omitted. Duplicate selections are
+        retained. Each contribution is transformed independently, so filters
+        cannot match across element boundaries and separators are unchanged.
+        Exclusions are evaluated once per page for the whole call.
+        """
+
+        with exclusion_evaluation_scope(self._elements):
+            return super().extract_text(
+                separator=separator,
+                newlines=newlines,
+                whitespace=whitespace,
+                strip=strip,
+                content_filter=content_filter,
+            )
 
     def merge(self) -> Union["Region", "FlowRegion"]:
         """
