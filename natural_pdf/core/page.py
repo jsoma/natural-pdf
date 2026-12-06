@@ -1,6 +1,7 @@
 import contextlib
 import copy
 import logging
+import math
 import os
 from collections.abc import Iterable, Mapping
 from contextvars import ContextVar
@@ -25,7 +26,7 @@ import pdfplumber
 from PIL import Image
 
 from natural_pdf.classification.accessors import ClassificationResultAccessorMixin
-from natural_pdf.elements.base import extract_bbox
+from natural_pdf.elements.base import extract_bbox, reading_order_key
 from natural_pdf.elements.element_collection import ElementCollection
 from natural_pdf.elements.region import Region
 from natural_pdf.selectors.host_mixin import SelectorHostMixin
@@ -115,6 +116,82 @@ class _RegionRegistryView(Mapping[str, Any]):
 
     def __len__(self) -> int:
         return len(self._KEYS)
+
+
+def _active_exclusion_memo(page: Any) -> Optional[Dict[Tuple[Any, ...], Tuple[Any, ...]]]:
+    """Return the memo of the enclosing ``_exclusion_evaluation_scope``, if any."""
+
+    scope = vars(page).get("_exclusion_scope_var") if hasattr(page, "__dict__") else None
+    if not isinstance(scope, ContextVar):
+        return None
+    memo = scope.get()
+    return memo if isinstance(memo, dict) else None
+
+
+class _ExclusionRegionIndex:
+    """Row buckets of rectangular exclusion regions for center-in-region checks.
+
+    ``Region._is_element_in_region`` is true only when the element's center
+    lies inside the region. For a plain rectangular ``Region`` that requires
+    ``x0 <= cx <= x1`` and ``top <= cy <= bottom``, so regions failing that
+    test are skipped. Polygon regions, subclasses, and regions with
+    non-finite or very tall bounds are always checked. Candidates keep their
+    original order.
+    """
+
+    _ROW_HEIGHT = 8.0
+    _MAX_ROWS = 2048
+
+    def __init__(self, regions: Sequence[Any]) -> None:
+        self._regions = list(regions)
+        self._always: List[int] = []
+        self._rects: Dict[int, Tuple[float, float, float, float]] = {}
+        self._rows: Dict[int, List[int]] = {}
+        height = self._ROW_HEIGHT
+        for order, region in enumerate(self._regions):
+            rect = None
+            if type(region) is Region and not region.has_polygon:
+                try:
+                    rect = (region.x0, region.top, region.x1, region.bottom)
+                    if not all(math.isfinite(v) for v in rect):
+                        rect = None
+                except (TypeError, ValueError, AttributeError):
+                    rect = None
+            if rect is None:
+                self._always.append(order)
+                continue
+            first = math.floor(rect[1] / height)
+            last = math.floor(rect[3] / height)
+            if last - first > self._MAX_ROWS:
+                self._always.append(order)
+                continue
+            self._rects[order] = rect
+            for row in range(first, last + 1):
+                self._rows.setdefault(row, []).append(order)
+
+    def candidates(self, element: Any) -> List[Any]:
+        regions = self._regions
+        if not self._rects:
+            return regions
+        try:
+            cx = (element.x0 + element.x1) / 2.0
+            cy = (element.top + element.bottom) / 2.0
+            finite = math.isfinite(cx) and math.isfinite(cy)
+        except Exception:
+            return regions
+        if not finite:
+            return regions
+        rects = self._rects
+        bucket = [
+            order
+            for order in self._rows.get(math.floor(cy / self._ROW_HEIGHT), ())
+            if rects[order][0] <= cx <= rects[order][2] and rects[order][1] <= cy <= rects[order][3]
+        ]
+        if self._always:
+            orders = sorted(bucket + self._always) if bucket else self._always
+        else:
+            orders = bucket
+        return [regions[order] for order in orders]
 
 
 class Page(
@@ -277,7 +354,9 @@ class Page(
         # Initialize the internal variable with a single underscore
         self._layout_analyzer = None
 
-        self._load_elements()
+        # Text-layer parsing (chars, words, rects, ...) is deferred to the
+        # first element access. ElementManager loads on demand, so geometry,
+        # rendering and page counting never pay for parsing.
         self._to_image_cache: Dict[tuple, Optional["Image.Image"]] = {}
 
         # Exclusion evaluation can recursively invoke find(). Keep the guard
@@ -640,6 +719,47 @@ class Page(
         """Return all elements without applying exclusions."""
         return self._get_all_elements_raw(include_chars=True)
 
+    def _reading_order_elements(
+        self, *, apply_exclusions: bool = True
+    ) -> Tuple[List["Element"], Optional[Dict[int, int]]]:
+        """Return all elements in reading order plus an identity->index map.
+
+        The unfiltered order is cached and rebuilt whenever the element store
+        or text state changes. Exclusions are applied per call to the cached
+        order; the map is returned only when no element was excluded. The
+        caller must not mutate the returned list.
+        """
+
+        manager = getattr(self, "_element_mgr", None)
+        store = getattr(manager, "_store", None)
+        if store is None:
+            ordered = sorted(
+                self.get_elements(apply_exclusions=apply_exclusions), key=reading_order_key
+            )
+            return ordered, None
+
+        def _state() -> Tuple[int, int]:
+            return (store.version(), getattr(self, "_text_state_version", 0))
+
+        cache = self.__dict__.get("_reading_order_cache")
+        if cache is None or cache[0] != _state():
+            raw = self._get_all_elements_raw(include_chars=True)
+            ordered = sorted(raw, key=reading_order_key)
+            positions: Dict[int, int] = {}
+            for index, element in enumerate(ordered):
+                positions.setdefault(id(element), index)
+            # Read the state after loading/materializing chars, which bumps it.
+            cache = (_state(), ordered, positions)
+            self._reading_order_cache = cache
+
+        ordered, positions = cache[1], cache[2]
+        if not apply_exclusions:
+            return ordered, positions
+        filtered = self._filter_elements_by_exclusions(ordered)
+        if filtered is ordered or len(filtered) == len(ordered):
+            return ordered, positions
+        return filtered, None
+
     def _get_all_elements_raw(self, *, include_chars: bool = True) -> List["Element"]:
         """Return raw elements, optionally omitting character wrappers."""
         if not hasattr(self, "_element_mgr"):
@@ -913,6 +1033,14 @@ class Page(
                 f"\nPage {self.index}: Evaluating {len(all_exclusions)} exclusions ({len(self._exclusions)} page-specific, {len(all_exclusions) - len(self._exclusions)} from PDF)"
             )
 
+        memo = None if debug else _active_exclusion_memo(self)
+        memo_key: Optional[Tuple[Any, ...]] = None
+        if memo is not None:
+            memo_key = self._exclusion_memo_key(include_callable)
+            cached = memo.get(memo_key)
+            if cached is not None:
+                return list(cached)
+
         service = resolve_service(self, "exclusion")
         regions = service.evaluate_entries(
             self, all_exclusions, include_callable=include_callable, debug=debug
@@ -920,7 +1048,54 @@ class Page(
         if debug:
             print(f"Page {self.index}: Found {len(regions)} valid exclusion regions to apply")
 
+        if memo is not None and memo_key is not None:
+            memo[memo_key] = tuple(regions)
         return regions
+
+    def _get_exclusion_scope(self) -> ContextVar[Optional[Dict[Tuple[Any, ...], Tuple[Any, ...]]]]:
+        """Return this Page's task-local exclusion memo for one top-level operation."""
+
+        scope = getattr(self, "_exclusion_scope_var", None)
+        if scope is None:
+            scope = ContextVar("natural_pdf_page_exclusion_scope", default=None)
+            self._exclusion_scope_var = scope
+        return scope
+
+    def _exclusion_memo_key(self, include_callable: bool) -> Tuple[Any, ...]:
+        """Key exclusion results on everything a single operation can change."""
+
+        parent_exclusions = getattr(getattr(self, "_parent", None), "_exclusions", None)
+        manager = getattr(self, "_element_mgr", None)
+        store = getattr(manager, "_store", None)
+        return (
+            bool(include_callable),
+            id(self._exclusions),
+            len(self._exclusions),
+            id(parent_exclusions),
+            len(parent_exclusions) if parent_exclusions is not None else -1,
+            getattr(self, "_text_state_version", 0),
+            store.version() if store is not None else None,
+        )
+
+    @contextlib.contextmanager
+    def _exclusion_evaluation_scope(self):
+        """Evaluate exclusions (including callables) at most once inside this block.
+
+        Scopes are per call: a callable exclusion is still re-run on every
+        top-level ``extract_text``/``extract_table`` call. Nested scopes reuse
+        the outermost memo. Element mutations inside the block (OCR, edits)
+        change the memo key and force re-evaluation.
+        """
+
+        scope = self._get_exclusion_scope()
+        if scope.get() is not None:
+            yield
+            return
+        token = scope.set({})
+        try:
+            yield
+        finally:
+            scope.reset(token)
 
     def _filter_elements_by_exclusions(
         self, elements: List["Element"], debug_exclusions: bool = False
@@ -1028,6 +1203,7 @@ class Page(
                 f"and {len(excluded_element_bboxes)} element exclusions to {len(elements)} elements."
             )
 
+        region_index = _ExclusionRegionIndex(exclusion_regions)
         filtered_elements = []
         region_excluded_count = 0
         element_excluded_count = 0
@@ -1052,8 +1228,10 @@ class Page(
                 if debug_exclusions:
                     print(f"    Element {element} excluded by element-based rule")
             else:
-                # Check region-based exclusions
-                for region in exclusion_regions:
+                # Check region-based exclusions. The index only drops regions
+                # whose bbox cannot contain the element's center; the exact
+                # predicate still decides every remaining candidate.
+                for region in region_index.candidates(element):
                     # Use the region's method to check if the element is inside
                     if region._is_element_in_region(element):
                         exclude = True
@@ -1637,10 +1815,11 @@ class Page(
         """Acquire and render this page's untransformed spatial text."""
 
         full_page = Region(self, self._bounds)
-        spatial_input = full_page._spatial_text_input(
-            apply_exclusions=apply_exclusions,
-            source=self,
-        )
+        with self._exclusion_evaluation_scope():
+            spatial_input = full_page._spatial_text_input(
+                apply_exclusions=apply_exclusions,
+                source=self,
+            )
         return extract_spatial_text(
             spatial_input,
             layout=layout,
@@ -1650,6 +1829,8 @@ class Page(
         """Return typed page-owned defaults for the spatial text pipeline."""
 
         configured: Dict[str, Any] = {}
+        # Auto tolerances are computed while elements load.
+        self._element_mgr.load_elements()
         auto_tols = getattr(self._element_mgr, "_auto_tolerances", {})
         auto_enabled = bool(
             self._config.get(
@@ -1931,25 +2112,26 @@ class Page(
         """
 
         region = self._full_page_region()
-        return self.services.table.extract_table(
-            region,
-            method=method,
-            table_settings=table_settings,
-            use_ocr=use_ocr,
-            ocr_config=ocr_config,
-            text_options=text_options,
-            cell_extraction_func=cell_extraction_func,
-            cell_extract=cell_extract,
-            cell_overlap=cell_overlap,
-            cell_newlines=cell_newlines,
-            show_progress=show_progress,
-            content_filter=content_filter,
-            apply_exclusions=apply_exclusions,
-            verticals=verticals,
-            horizontals=horizontals,
-            outer=outer,
-            structure_engine=structure_engine,
-        )
+        with self._exclusion_evaluation_scope():
+            return self.services.table.extract_table(
+                region,
+                method=method,
+                table_settings=table_settings,
+                use_ocr=use_ocr,
+                ocr_config=ocr_config,
+                text_options=text_options,
+                cell_extraction_func=cell_extraction_func,
+                cell_extract=cell_extract,
+                cell_overlap=cell_overlap,
+                cell_newlines=cell_newlines,
+                show_progress=show_progress,
+                content_filter=content_filter,
+                apply_exclusions=apply_exclusions,
+                verticals=verticals,
+                horizontals=horizontals,
+                outer=outer,
+                structure_engine=structure_engine,
+            )
 
     def extract_tables(
         self,
@@ -1959,11 +2141,12 @@ class Page(
         """Call the table service to extract every table for the host."""
 
         region = self._full_page_region()
-        return self.services.table.extract_tables(
-            region,
-            method=method,
-            table_settings=table_settings,
-        )
+        with self._exclusion_evaluation_scope():
+            return self.services.table.extract_tables(
+                region,
+                method=method,
+                table_settings=table_settings,
+            )
 
     def _load_elements(self):
         """Load all elements from the page via ElementManager."""

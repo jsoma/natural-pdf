@@ -108,6 +108,12 @@ def _get_directional_within(host: Any) -> Optional["Region"]:
     return cast(Optional["Region"], _get_directional_option(host, "directional_within"))
 
 
+def reading_order_key(element: Any) -> Tuple[Any, Any, int]:
+    """Sort key for ``Element.next()``/``prev()``: top, then x0, then identity."""
+
+    return (getattr(element, "top", 0), getattr(element, "x0", 0), id(element))
+
+
 def extract_bbox(obj: SupportsBBox | Mapping[str, Any] | Sequence[float]) -> Optional[Bounds]:
     """Extract bounding box coordinates from any object that has bbox properties.
 
@@ -1148,6 +1154,33 @@ class Element(
 
         return self.page.create_region(x0, top, x1, bottom)
 
+    def _reading_order_position(
+        self, apply_exclusions: bool
+    ) -> Tuple[Sequence["Element"], Optional[int]]:
+        """Return the page's elements in reading order and this element's index."""
+
+        page = self.page
+        # Look the provider up on the class so stand-in pages (mocks, virtual
+        # pages) keep the uncached path.
+        provider = getattr(type(page), "_reading_order_elements", None)
+        positions = None
+        if callable(provider):
+            all_elements, positions = provider(page, apply_exclusions=apply_exclusions)
+        else:
+            all_elements = sorted(
+                page.get_elements(apply_exclusions=apply_exclusions), key=reading_order_key
+            )
+        if positions is not None:
+            idx = positions.get(id(self))
+            if idx is not None and all_elements[idx] is self:
+                return all_elements, idx
+            return all_elements, None
+        # Compare by object identity since bbox could match multiple elements
+        for i, elem in enumerate(all_elements):
+            if elem is self:
+                return all_elements, i
+        return all_elements, None
+
     def next(
         self,
         selector: Optional[str] = None,
@@ -1167,18 +1200,9 @@ class Element(
         Returns:
             Next element or None if not found
         """
-        # Get all elements and sort by reading order (top, x0, id for stability)
-        all_elements = sorted(
-            self.page.get_elements(apply_exclusions=apply_exclusions),
-            key=lambda e: (getattr(e, "top", 0), getattr(e, "x0", 0), id(e)),
-        )
-
-        # Find our index in the list
-        try:
-            # Compare by object identity since bbox could match multiple elements
-            idx = next(i for i, elem in enumerate(all_elements) if elem is self)
-        except StopIteration:
-            # If not found, it might have been filtered out by exclusions
+        all_elements, idx = self._reading_order_position(apply_exclusions)
+        if idx is None:
+            # Not on the page, or filtered out by exclusions
             return None
 
         # Search for next matching element
@@ -1224,18 +1248,9 @@ class Element(
         Returns:
             Previous element or None if not found
         """
-        # Get all elements and sort by reading order (top, x0, id for stability)
-        all_elements = sorted(
-            self.page.get_elements(apply_exclusions=apply_exclusions),
-            key=lambda e: (getattr(e, "top", 0), getattr(e, "x0", 0), id(e)),
-        )
-
-        # Find our index in the list
-        try:
-            # Compare by object identity since bbox could match multiple elements
-            idx = next(i for i, elem in enumerate(all_elements) if elem is self)
-        except StopIteration:
-            # If not found, it might have been filtered out by exclusions
+        all_elements, idx = self._reading_order_position(apply_exclusions)
+        if idx is None:
+            # Not on the page, or filtered out by exclusions
             return None
 
         # Search for previous matching element
