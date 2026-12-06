@@ -2,8 +2,6 @@ from pathlib import Path
 
 import pytest
 
-from natural_pdf import PDF
-
 
 def _get_test_pdf_path() -> str:
     root = Path(__file__).resolve().parents[1]
@@ -27,9 +25,9 @@ DIALS = [
 
 
 @pytest.mark.parametrize("table_settings", DIALS)
-def test_tiny_font_table_extraction(table_settings):
-    pdf_path = _get_test_pdf_path()
-    pdf = PDF(pdf_path)  # auto text tolerance enabled
+def test_tiny_font_table_extraction(table_settings, pdf_factory):
+    _get_test_pdf_path()
+    pdf = pdf_factory("pdfs/tiny-text-tables.pdf")  # auto text tolerance enabled
     page = pdf.pages[0]
 
     # Inject page-level text tolerances into settings so the extractor is consistent

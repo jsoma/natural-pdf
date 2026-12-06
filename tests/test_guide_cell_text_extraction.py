@@ -4,7 +4,6 @@ import warnings
 
 import pytest
 
-from natural_pdf import PDF
 from natural_pdf.analyzers.guides import Guides
 from natural_pdf.services.table_service import TableService
 from natural_pdf.tables.engines.text import TextTablesEngine
@@ -203,26 +202,23 @@ def test_guide_cell_words_fast_path_applies_newlines_and_content_filter():
     assert list(result) == [["KEEP"]]
 
 
-def test_guides_extract_table_words_uses_tiny_text_fixture():
-    pdf = PDF("pdfs/tiny-text-tables.pdf")
-    try:
-        page = pdf.pages[0]
-        guides = Guides(
-            verticals=[70, 90, 112],
-            horizontals=[55, 57.3],
-            context=page,
-        )
+def test_guides_extract_table_words_uses_tiny_text_fixture(pdf_factory):
+    pdf = pdf_factory("pdfs/tiny-text-tables.pdf")
+    page = pdf.pages[0]
+    guides = Guides(
+        verticals=[70, 90, 112],
+        horizontals=[55, 57.3],
+        context=page,
+    )
 
-        result = guides.extract_table(
-            cell_padding=0,
-            cell_extract="words",
-            cell_overlap="partial",
-            cell_newlines=False,
-            header=None,
-        )
+    result = guides.extract_table(
+        cell_padding=0,
+        cell_extract="words",
+        cell_overlap="partial",
+        cell_newlines=False,
+        header=None,
+    )
 
-        rows = list(result)
-        assert rows[0][0] == "OFFICER"
-        assert "DATE OF REPORT" in rows[0][1]
-    finally:
-        pdf.close()
+    rows = list(result)
+    assert rows[0][0] == "OFFICER"
+    assert "DATE OF REPORT" in rows[0][1]

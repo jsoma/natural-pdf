@@ -2,138 +2,39 @@
 Final test to verify include_boundaries is working correctly.
 """
 
-from pathlib import Path
-
-import pytest
-
 import natural_pdf as npdf
+
+BOUNDARY = "text:contains(Section)"
 
 
 def test_include_boundaries():
-    """Test that include_boundaries parameter actually affects the section boundaries."""
-
-    # Create a simple test case
-    pdfs_dir = Path(__file__).parent.parent / "pdfs"
-    pdf_files = list(pdfs_dir.glob("*.pdf"))
-
-    if not pdf_files:
-        pytest.skip("No PDF files found")
-
-    pdf = npdf.PDF(str(pdf_files[0]))
-    print(f"\nTesting with: {pdf_files[0].name}")
-
-    # Find any text element to use as a boundary
-    all_text = pdf.find_all("text")
-
-    if len(all_text) < 3:
-        pdf.close()
-        pytest.skip("Not enough text elements")
-
-    # Use first few text elements
-    first_text = all_text[0].extract_text().strip()[:30]
-
-    print(f"\nUsing boundary text: '{first_text}'")
-
-    # Get sections with different include_boundaries settings
+    """include_boundaries decides whether the boundary headers belong to the section."""
+    pdf = npdf.PDF("pdfs/sections.pdf")
     try:
-        sections_both = pdf.get_sections(f"text:contains({first_text})", include_boundaries="both")
-        sections_none = pdf.get_sections(f"text:contains({first_text})", include_boundaries="none")
-        sections_start = pdf.get_sections(
-            f"text:contains({first_text})", include_boundaries="start"
-        )
-        sections_end = pdf.get_sections(f"text:contains({first_text})", include_boundaries="end")
+        # The selector must match real headers, or every assertion below is vacuous.
+        assert len(pdf.find_all(BOUNDARY)) >= 2
 
-        assert sections_both, "No sections found with include_boundaries='both'"
-        assert sections_none, "No sections found with include_boundaries='none'"
+        sections = {
+            mode: pdf.get_sections(BOUNDARY, include_boundaries=mode)
+            for mode in ("both", "start", "end", "none")
+        }
+        for mode, found in sections.items():
+            assert found, f"No sections found with include_boundaries={mode!r}"
 
-        # Get first section from each
-        s_both = sections_both[0]
-        s_none = sections_none[0] if sections_none else None
-        s_start = sections_start[0] if sections_start else None
-        s_end = sections_end[0] if sections_end else None
+        first = {mode: found[0] for mode, found in sections.items()}
+        text = {mode: section.extract_text() for mode, section in first.items()}
 
-        print("\nBounding boxes:")
-        print(f"  'both':  {s_both.bbox}")
-        if s_none:
-            print(f"  'none':  {s_none.bbox}")
-        if s_start:
-            print(f"  'start': {s_start.bbox}")
-        if s_end:
-            print(f"  'end':   {s_end.bbox}")
+        # The first section runs from the "Section 1" header to the "Section 2" header.
+        assert "Section 1" in text["both"] and "Section 2" in text["both"]
+        assert "Section 1" in text["start"] and "Section 2" not in text["start"]
+        assert "Section 1" not in text["end"] and "Section 2" in text["end"]
+        assert "Section 1" not in text["none"] and "Section 2" not in text["none"]
+        for mode in text:
+            assert "ABC" in text[mode], f"Body text missing with include_boundaries={mode!r}"
 
-        # Check if boundary text is included/excluded as expected
-        text_both = s_both.extract_text()
-
-        print(f"\nBoundary text '{first_text}' in section:")
-        print(f"  'both':  {first_text in text_both}")
-
-        if s_none:
-            text_none = s_none.extract_text()
-            print(f"  'none':  {first_text in text_none}")
-
-            # Key test: 'none' should NOT include the boundary text.
-            assert first_text not in text_none
-
-        assert s_both.bbox != s_none.bbox
-
+        # Excluding a boundary shrinks the section's box on that side.
+        both, none = first["both"].bbox, first["none"].bbox
+        assert none[1] > both[1], "'none' should start below 'both'"
+        assert none[3] < both[3], "'none' should end above 'both'"
     finally:
         pdf.close()
-
-
-def test_occurrence_example():
-    """Test with the specific 'Occurrence' example from the user."""
-    # Look for a PDF that might have "Occurrence" text
-    pdf_path = Path(__file__).parent.parent / "pdfs" / "24480polcompleted.pdf"
-
-    if not pdf_path.exists():
-        print("\nSkipping Occurrence test - PDF not found")
-        return
-
-    print("\n" + "=" * 60)
-    print("Testing with 'Occurrence' example")
-    print("=" * 60)
-
-    pdf = npdf.PDF(str(pdf_path))
-
-    # Try to find Occurrence text
-    occurrences = pdf.find_all("text:contains(Occurrence)")
-
-    if occurrences:
-        print(f"Found {len(occurrences)} occurrences of 'Occurrence'")
-
-        # Test sections
-        sections_both = pdf.get_sections("text:contains(Occurrence)", include_boundaries="both")
-        sections_start = pdf.get_sections("text:contains(Occurrence)", include_boundaries="start")
-        sections_none = pdf.get_sections("text:contains(Occurrence)", include_boundaries="none")
-
-        print("\nSections found:")
-        print(f"  'both':  {len(sections_both)}")
-        print(f"  'start': {len(sections_start)}")
-        print(f"  'none':  {len(sections_none)}")
-
-        if sections_both and sections_none:
-            # Check first section
-            s1_both = sections_both[0]
-            s1_none = sections_none[0]
-
-            text_both = s1_both.extract_text()
-            text_none = s1_none.extract_text()
-
-            has_occurrence_both = "Occurrence" in text_both
-            has_occurrence_none = "Occurrence" in text_none
-
-            print("\n'Occurrence' in first section:")
-            print(f"  'both':  {has_occurrence_both}")
-            print(f"  'none':  {has_occurrence_none}")
-
-            if has_occurrence_both and not has_occurrence_none:
-                print("\n✅ SUCCESS: include_boundaries is working correctly!")
-            else:
-                print("\n❌ FAIL: include_boundaries not working as expected")
-    else:
-        print("No 'Occurrence' text found in PDF")
-
-
-if __name__ == "__main__":
-    test_include_boundaries()
-    test_occurrence_example()

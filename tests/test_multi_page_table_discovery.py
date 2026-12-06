@@ -14,44 +14,36 @@ from natural_pdf.flows.region import FlowRegion
 from natural_pdf.tables import TableResult
 
 
+@pytest.fixture(scope="module")
+def built_multi_page():
+    """Build the multi-page grid once; the read-only discovery tests share it."""
+    pdf = PDF("pdfs/pdf_sample_land_registry_japan.PDF")
+    table_starts = pdf.find_all(text="┏━━━")
+    table_ends = pdf.find_all(text="┗━━━")
+    regions = pdf.pages.get_sections(start_elements=table_starts, end_elements=table_ends)
+    if len(regions) < 2:
+        pytest.skip("Test PDF doesn't have enough table sections")
+    table_region = regions[1]
+    guides = Guides(table_region)
+    guides.vertical.from_lines(detection_method="pixels", threshold=0.7)
+    guides.horizontal.from_lines(detection_method="pixels", threshold=0.5)
+    results = guides.build_grid(multi_page=True)
+    yield pdf, table_region, results
+    pdf.close()
+
+
 class TestMultiPageTableDiscovery:
     """Test suite for multi-page table discovery functionality."""
 
-    def test_multi_page_table_registry_basic(self):
+    def test_multi_page_table_registry_basic(self, built_multi_page):
         """Test that multi-page tables are registered with all constituent pages."""
-        # Use the provided test case as base
-        pdf = PDF("pdfs/pdf_sample_land_registry_japan.PDF")
-        page = pdf.pages[0]
-
-        # Find table boundaries using the Unicode box drawing characters
-        table_starts = pdf.find_all(text="┏━━━")
-        table_ends = pdf.find_all(text="┗━━━")
-
-        # Get sections between table boundaries
-        regions = pdf.pages.get_sections(
-            start_elements=table_starts,
-            end_elements=table_ends,
-        )
-
-        if len(regions) < 2:
-            pytest.skip("Test PDF doesn't have enough table sections")
-
-        # Use the second table region
-        table_region = regions[1]
+        pdf, table_region, results = built_multi_page
 
         # Verify this is a FlowRegion spanning multiple areas
         assert hasattr(
             table_region, "constituent_regions"
         ), "Expected FlowRegion with constituent_regions"
         assert len(table_region.constituent_regions) > 0, "Expected at least one constituent region"
-
-        # Create guides and build multi-page grid
-        guides = Guides(table_region)
-        guides.vertical.from_lines(detection_method="pixels", threshold=0.7)
-        guides.horizontal.from_lines(detection_method="pixels", threshold=0.5)
-
-        # Build multi-page grid - this should register the table with all pages
-        results = guides.build_grid(multi_page=True)
 
         # Verify the grid was created
         assert results["counts"]["table"] == 1, "Expected exactly one table to be created"
@@ -99,26 +91,9 @@ class TestMultiPageTableDiscovery:
                 multi_page_table in found_tables.elements
             ), f"Page {page.page_number} should include multi-page table in find_all results"
 
-    def test_multi_page_table_components_registry(self):
+    def test_multi_page_table_components_registry(self, built_multi_page):
         """Test that multi-page table rows, columns, and cells are also discoverable."""
-        pdf = PDF("pdfs/pdf_sample_land_registry_japan.PDF")
-
-        table_starts = pdf.find_all(text="┏━━━")
-        table_ends = pdf.find_all(text="┗━━━")
-        regions = pdf.pages.get_sections(
-            start_elements=table_starts,
-            end_elements=table_ends,
-        )
-
-        if len(regions) < 2:
-            pytest.skip("Test PDF doesn't have enough table sections")
-
-        table_region = regions[1]
-        guides = Guides(table_region)
-        guides.vertical.from_lines(detection_method="pixels", threshold=0.7)
-        guides.horizontal.from_lines(detection_method="pixels", threshold=0.5)
-
-        results = guides.build_grid(multi_page=True)
+        pdf, table_region, results = built_multi_page
 
         # Get constituent pages
         constituent_pages = set()
@@ -163,27 +138,9 @@ class TestMultiPageTableDiscovery:
                         cell in found_cells.elements for cell in multi_page_cells
                     ), f"Page {page.page_number} should find multi-page cells"
 
-    def test_multi_page_table_extract_table_workflow(self):
+    def test_multi_page_table_extract_table_workflow(self, built_multi_page):
         """Test the complete workflow: build grid -> find table -> extract data."""
-        pdf = PDF("pdfs/pdf_sample_land_registry_japan.PDF")
-
-        table_starts = pdf.find_all(text="┏━━━")
-        table_ends = pdf.find_all(text="┗━━━")
-        regions = pdf.pages.get_sections(
-            start_elements=table_starts,
-            end_elements=table_ends,
-        )
-
-        if len(regions) < 2:
-            pytest.skip("Test PDF doesn't have enough table sections")
-
-        table_region = regions[1]
-        guides = Guides(table_region)
-        guides.vertical.from_lines(detection_method="pixels", threshold=0.7)
-        guides.horizontal.from_lines(detection_method="pixels", threshold=0.5)
-
-        # Build the multi-page grid
-        results = guides.build_grid(multi_page=True)
+        pdf, table_region, results = built_multi_page
 
         # Get any constituent page
         constituent_pages = set()
@@ -348,30 +305,9 @@ class TestMultiPageTableDiscovery:
         assert multi_page_table.metadata.get("is_multi_page") is True
         assert separate_table.metadata.get("is_multi_page") is not True
 
-    def test_multi_page_table_returns_table_result(self):
+    def test_multi_page_table_returns_table_result(self, built_multi_page):
         """Test that FlowRegion.extract_table() returns a TableResult object like Region.extract_table()."""
-        pdf = PDF("pdfs/pdf_sample_land_registry_japan.PDF")
-
-        # Find table boundaries for multi-page table
-        table_starts = pdf.find_all(text="┏━━━")
-        table_ends = pdf.find_all(text="┗━━━")
-
-        regions = pdf.pages.get_sections(
-            start_elements=table_starts,
-            end_elements=table_ends,
-        )
-
-        if len(regions) < 2:
-            pytest.skip("Need at least 2 regions for this test")
-
-        # Create multi-page table
-        table_region = regions[1]
-        guides = Guides(table_region)
-        guides.vertical.from_lines(detection_method="pixels", threshold=0.7)
-        guides.horizontal.from_lines(detection_method="pixels", threshold=0.5)
-
-        # Build the grid to create the multi-page table
-        results = guides.build_grid(multi_page=True)
+        pdf, table_region, results = built_multi_page
         multi_page_table = results["regions"]["table"]
 
         # Test that extract_table returns a TableResult

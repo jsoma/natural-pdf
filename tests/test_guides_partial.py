@@ -109,7 +109,7 @@ def test_guides_from_headers_then_extract(atlanta_pdf):
 
 def test_guides_from_headers_default_extracts_with_partial_verticals(pdf_factory):
     """Header-derived vertical-only guides should infer text rows by default."""
-    pdf = pdf_factory("pdfs/use-of-force-raw.pdf")
+    pdf = pdf_factory("pdfs/tiny-text-tables.pdf")
     page = pdf.pages[0]
     headers = page.find_all("text[y0=min()]")
 

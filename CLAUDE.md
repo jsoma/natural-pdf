@@ -142,7 +142,7 @@ for path in pdf_paths:
 - Virtual environment: `.venv`
 - Package manager: `uv`
 - Command policy: use `uv run ...` for repo commands; do not activate `.venv` directly and do not invoke raw `python`, `pytest`, `black`, or `nox`
-- Run tests: `uv run pytest tests/ -x`
+- Run tests: `uv run pytest tests/ -n 4 -x` (four pytest-xdist workers; peak memory near 4 GB. Drop `-n 4` to debug a single test serially)
 - CI sessions: `uv run nox -s lint`, `uv run nox -s test_minimal`, `uv run nox -s test_full`
 
 ### Conventions

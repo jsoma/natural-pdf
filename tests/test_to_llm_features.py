@@ -84,15 +84,12 @@ class TestLayoutBoundarySeparators:
         site_lines = [l for l in lines if "Site:" in l and self.SEPARATOR in l]
         assert len(site_lines) > 0, "'Site:' label should be separated from value"
 
-    def test_dense_layout_preview_is_capped(self):
+    def test_dense_layout_preview_is_capped(self, pdf_factory):
         """Dense pages should not explode the LLM representation."""
-        pdf = PDF("pdfs/use-of-force-raw.pdf")
-        try:
-            output = pdf.pages[0].to_llm(detail="standard", max_chars=6000)
-            assert len(output) <= 6000
-            assert "output capped" in output or "capped" in output
-        finally:
-            pdf.close()
+        pdf = pdf_factory("pdfs/tiny-text-tables.pdf")
+        output = pdf.pages[0].to_llm(detail="standard", max_chars=6000)
+        assert len(output) <= 6000
+        assert "output capped" in output or "capped" in output
 
     def test_standard_to_llm_does_not_render_by_default(self, practice_page, monkeypatch):
         """Rendered diagnostics should be opt-in, not part of default standard output."""
