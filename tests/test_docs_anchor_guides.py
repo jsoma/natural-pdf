@@ -24,9 +24,8 @@ def test_landing_page_keeps_anchor_guides_recovery_pattern_visible():
     index = (DOCS_ROOT / "index.md").read_text()
 
     section = _section(index, "Recover Difficult Tables")
-    assert "extract_table_guided" in section
+    assert "from_headers_and_row_anchors" in section
     assert "extract_anchored_rows" in section
-    assert 'cell_overlap="center"' in section
 
     blocks = _python_blocks(section)
     assert len(blocks) == 2

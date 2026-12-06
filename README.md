@@ -13,13 +13,13 @@ Natural PDF lets you find and extract content from PDFs using simple code that m
 
 ## Installation
 
-```bash
+```console
 pip install natural-pdf
 ```
 
 Need OCR, semantic search, export, or AI-powered extraction? Install what you need:
 
-```bash
+```console
 pip install "natural-pdf[all]"      # Recommended feature-complete install
 pip install "natural-pdf[export]"   # Export helpers only
 pip install rapidocr                # Default OCR backend
@@ -33,7 +33,7 @@ More details in the [installation guide](https://jsoma.github.io/natural-pdf/get
 
 Check your local setup with:
 
-```bash
+```console
 npdf doctor
 ```
 
