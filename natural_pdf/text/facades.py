@@ -57,6 +57,11 @@ class SpatialTextMixin:
         whitespace, bidi, filtering, and stripping transforms are applied in a
         stable order after acquisition. Regex filters remove matches; callable
         filters are predicates invoked once for each Unicode codepoint.
+
+        Right-to-left text comes out in reading order without setting ``bidi``.
+        Plain text is built from words that are already in reading order, so
+        ``bidi`` has no effect there; with ``layout=True`` the default
+        ``bidi=True`` reorders each line, and ``bidi=False`` keeps visual order.
         """
 
         validate_layout_request(layout)

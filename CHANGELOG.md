@@ -10,10 +10,10 @@
   gains characters. The differences are in line grouping: overlapping lines no
   longer interleave letter by letter, a label and value a few points apart
   stay on one line, stacked lines are never joined through a taller item
-  beside them, and superscripts stay inside their phrase. Plain text is now
-  always in logical (reading) order, so `bidi=False` no longer returns visual
-  order for right-to-left text; `layout=True` still uses the char map and is
-  unchanged. The text step is about twice as fast (median 4.3 ms to 2.0 ms
+  beside them, and superscripts stay inside their phrase. Right-to-left text
+  comes out in reading order without any option: plain text is built from
+  words already in reading order, so `bidi` has no effect there, and
+  `layout=True` still uses the char map and applies `bidi` as before. The text step is about twice as fast (median 4.3 ms to 2.0 ms
   per page).
 
 - In 0.8, OCR replaces native and previously recognized text within the target by
