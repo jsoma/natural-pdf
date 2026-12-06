@@ -250,12 +250,13 @@ def _layout_kwargs(options: TextLayoutOptions, spatial: SpatialTextInput) -> dic
         height = bottom - top
         if width <= 0 or height <= 0:
             raise TextExtractionError("spatial extraction bbox must have positive width and height")
+        # pdfplumber measures positions from layout_bbox's origin; adding
+        # x_shift/y_shift as well would subtract the origin twice and push
+        # text left of column 0 on any region that doesn't start at (0, 0).
         kwargs.update(
             layout_bbox=spatial.bbox,
             layout_width=width,
             layout_height=height,
-            x_shift=x0,
-            y_shift=top,
         )
     return kwargs
 

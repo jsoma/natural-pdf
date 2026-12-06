@@ -530,3 +530,19 @@ def test_searchable_pdf_text_layer_matches_ocr_words(variant, tmp_path):
     dx = float(np.median([o[0] for o in offsets]))
     dy = float(np.median([o[1] for o in offsets]))
     assert abs(dx) <= 3 and abs(dy) <= 3, (dx, dy)
+
+
+def test_region_layout_text_measures_from_the_region_origin_once():
+    """Moving a region's left edge by 10pt shifts layout text by about one column."""
+    from natural_pdf import PDF
+
+    page = PDF(str(ORIGINAL)).pages[0]
+
+    def indents(x0):
+        text = page.region(x0, 150, page.width, 230).extract_text(layout=True)
+        return [len(ln) - len(ln.lstrip()) for ln in text.splitlines()[1:4] if ln.strip()]
+
+    at_zero, at_ten = indents(0), indents(10)
+    assert at_zero and len(at_zero) == len(at_ten)
+    # pdfplumber's default x_density is 7.25pt per column, so 10pt is one column.
+    assert [a - b for a, b in zip(at_zero, at_ten)] == [1] * len(at_zero)
