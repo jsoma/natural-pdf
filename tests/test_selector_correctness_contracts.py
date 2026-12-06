@@ -80,3 +80,13 @@ def test_flow_geometry_errors_fail_closed(practice_pdf_fresh):
     results = page.services.selector._find_all_flow(flow, selector="text")
 
     assert len(results) == 0
+
+
+def test_quoted_delimiters_are_part_of_selector_values():
+    from natural_pdf.selectors.parser import parse_selector
+
+    parsed = parse_selector('text:not(:contains(")"))[text="]"]')
+    assert parsed["attributes"][0]["value"] == "]"
+    assert parsed["pseudo_classes"][0]["args"]["pseudo_classes"][0]["args"] == ")"
+    with pytest.raises(ValueError, match="must have a value"):
+        parse_selector("text[width=]")

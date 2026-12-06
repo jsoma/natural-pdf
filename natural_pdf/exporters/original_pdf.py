@@ -7,7 +7,7 @@ import logging
 import os
 import urllib.request
 from pathlib import Path
-from typing import TYPE_CHECKING, List, Set, Union
+from typing import TYPE_CHECKING, List, Union
 
 from natural_pdf.exceptions import ExportError
 from natural_pdf.utils.filesystem import atomic_output_path
@@ -94,19 +94,17 @@ def create_original_pdf(
             "Cannot save original pages: Source PDF path not found for the first page."
         )
 
-    page_indices_set: Set[int] = set()
+    page_indices: List[int] = []
     for page in pages_to_extract:
         page_pdf_path = getattr(getattr(page, "pdf", None), "path", None)
         if not page_pdf_path or page_pdf_path != first_page_pdf_path:
             raise ValueError(
                 "Cannot save original pages: All pages must belong to the same source PDF document."
             )
-        page_indices_set.add(page.index)  # 0-based index
-
-    sorted_indices = sorted(list(page_indices_set))
+        page_indices.append(page.index)  # 0-based index
 
     logger.info(
-        f"Extracting original pages {sorted_indices} from '{first_page_pdf_path}' to '{output_path_str}'"
+        f"Extracting original pages {page_indices} from '{first_page_pdf_path}' to '{output_path_str}'"
     )
 
     try:
@@ -148,7 +146,7 @@ def create_original_pdf(
         with source_handle as source_pikepdf_doc:
             target_pikepdf_doc = pikepdf.Pdf.new()
 
-            for page_index in sorted_indices:
+            for page_index in page_indices:
                 if 0 <= page_index < len(source_pikepdf_doc.pages):
                     # This correctly appends the pikepdf.Page object
                     target_pikepdf_doc.pages.append(source_pikepdf_doc.pages[page_index])

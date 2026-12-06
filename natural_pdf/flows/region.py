@@ -112,8 +112,6 @@ class FlowRegion(
         self.region_type: Optional[str] = None
         self.metadata: Dict[str, Any] = {}
 
-        # Structural geometry is immutable for this FlowRegion.
-        self._cached_bbox: Optional[Tuple[float, float, float, float]] = None
         self._exclusions: List[ExclusionSpec] = []
         self._multi_page_page_warned: bool = False
 
@@ -396,11 +394,11 @@ class FlowRegion(
         label_prefix = kwargs.pop("label_prefix", None)
 
         regions_by_page = {}
-        for region in self.constituent_regions:
+        for index, region in enumerate(self.constituent_regions):
             page = getattr(region, "page", None)
             if page is None:
                 continue
-            regions_by_page.setdefault(page, []).append(region)
+            regions_by_page.setdefault(page, []).append((index, region))
 
         if not regions_by_page:
             return []
@@ -412,7 +410,7 @@ class FlowRegion(
             def union_bbox() -> Optional[Tuple[float, float, float, float]]:
                 x_coords: List[float] = []
                 y_coords: List[float] = []
-                for region in page_regions:
+                for _, region in page_regions:
                     bbox = getattr(region, "bbox", None)
                     if bbox:
                         x0, y0, x1, y1 = bbox
@@ -434,14 +432,10 @@ class FlowRegion(
             # Add highlights in show mode unless explicitly disabled.
             if mode == "show" and highlights is not False:
                 # Highlight constituent regions
-                for i, region in enumerate(page_regions):
+                for global_idx, region in page_regions:
                     # Label each part if multiple regions
                     label = None
                     if len(self.constituent_regions) > 1:
-                        try:
-                            global_idx = self.constituent_regions.index(region)
-                        except ValueError:
-                            global_idx = i
                         if label_prefix:
                             label = f"{label_prefix}_{global_idx + 1}"
                         else:
@@ -490,8 +484,6 @@ class FlowRegion(
 
         Returns ``None`` only when there are no constituent regions.
         """
-        if self._cached_bbox is not None:
-            return self._cached_bbox
         if not self.constituent_regions:
             return None
 
@@ -501,8 +493,7 @@ class FlowRegion(
         if not region_bboxes:
             return None
 
-        self._cached_bbox = merge_bboxes(region_bboxes)
-        return self._cached_bbox
+        return merge_bboxes(region_bboxes)
 
     def _require_bbox(self) -> Tuple[float, float, float, float]:
         bbox = self.bbox
@@ -831,7 +822,6 @@ class FlowRegion(
             new_flow_region.metadata = self.metadata.copy()
         else:
             new_flow_region.metadata = self.metadata
-        new_flow_region._cached_bbox = None
         return new_flow_region
 
     def _direction(

@@ -440,3 +440,33 @@ class TestIntegration:
             handle_impossible_answer=False,
             max_answer_len=9,
         )
+
+
+def test_explicit_engine_wins_over_client(monkeypatch):
+    with npdf.PDF("pdfs/01-practice.pdf") as pdf:
+        page = pdf[0]
+        captured = {}
+        def extract(**kwargs):
+            captured.update(kwargs)
+            return _make_answer_result("local")
+        monkeypatch.setattr(page, "extract", extract)
+        page.ask("Where?", engine="doc_qa", client=object())
+        assert captured["engine"] == "doc_qa"
+        assert captured["question_map"] == {"answer": "Where?"}
+        with pytest.raises(ValueError, match="no 'client'"):
+            page.ask("Where?", engine="llm")
+
+
+def test_document_qa_cache_respects_device_and_can_be_cleared(monkeypatch):
+    from natural_pdf.qa import document_qa as qa
+    monkeypatch.setattr(qa, "DocumentQA", lambda **kwargs: object())
+    qa.clear_qa_cache()
+    try:
+        cpu = qa.get_qa_engine("model", device="cpu")
+        assert qa.get_qa_engine("model", device="cpu") is cpu
+        gpu = qa.get_qa_engine("model", device="cuda")
+        assert gpu is not cpu
+        qa.clear_qa_cache()
+        assert qa.get_qa_engine("model", device="cuda") is not gpu
+    finally:
+        qa.clear_qa_cache()

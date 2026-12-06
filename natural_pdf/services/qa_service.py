@@ -199,16 +199,20 @@ class QAService:
         if debug:
             extract_kw["debug"] = True
 
-        if client is not None and engine != "vlm":
+        from natural_pdf.services.extraction_service import ExtractionService
+
+        mode = ExtractionService._resolve_mode(using=using, engine=engine, client=client)
+        if mode.engine == "llm":
             extract_kw.update(
                 client=client,
-                using=using,
+                engine="llm",
+                using=mode.using,
                 prompt=(
                     "Answer this question about the document, or null if not found.\n\n"
                     f"Question: {question}"
                 ),
             )
-        elif engine == "vlm":
+        elif mode.engine == "vlm":
             extract_kw.update(
                 engine="vlm",
                 using="vision",

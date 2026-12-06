@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import warnings
+from functools import lru_cache
 from typing import Any, Dict, Iterable, List, Optional, Tuple, Union, cast
 
 import numpy as np
@@ -12,22 +13,27 @@ from natural_pdf.utils.optional_imports import require
 logger = logging.getLogger("natural_pdf.qa.document_qa")
 
 
-_qa_engine_cache: Dict[str, "DocumentQA"] = {}
+@lru_cache(maxsize=1)
+def _cached_engine(model_name, device):
+    return DocumentQA(model_name=model_name, device=device)
 
 
-def get_qa_engine(model_name: str = "impira/layoutlm-document-qa", **kwargs):
+def clear_qa_cache():
+    """Release the reference to the last local document QA model."""
+    _cached_engine.cache_clear()
+
+
+def get_qa_engine(model_name: str = "impira/layoutlm-document-qa", *, device: Optional[str] = None):
     """Get a cached DocumentQA engine instance.
 
     Args:
         model_name: Name of the model to use (default: "impira/layoutlm-document-qa")
-        **kwargs: Additional parameters to pass to the DocumentQA constructor
+        device: Optional inference device.
 
     Returns:
         DocumentQA instance
     """
-    if model_name not in _qa_engine_cache:
-        _qa_engine_cache[model_name] = DocumentQA(model_name=model_name, **kwargs)
-    return _qa_engine_cache[model_name]
+    return _cached_engine(model_name, device)
 
 
 class DocumentQA:

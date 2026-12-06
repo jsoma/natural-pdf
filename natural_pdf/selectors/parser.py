@@ -442,6 +442,32 @@ def parse_selector(selector: str) -> Dict[str, Any]:
     return _parse_selector_cached(selector)
 
 
+def _closing_delimiter(selector: str, start: int) -> int:
+    opening = selector[start]
+    closing = {"(": ")", "[": "]"}[opening]
+    quote = None
+    escaped = False
+    depth = 1
+    for i in range(start + 1, len(selector)):
+        char = selector[i]
+        if escaped:
+            escaped = False
+        elif char == "\\":
+            escaped = True
+        elif quote:
+            if char == quote:
+                quote = None
+        elif char in ("'", '"'):
+            quote = char
+        elif char == opening:
+            depth += 1
+        elif char == closing:
+            depth -= 1
+            if depth == 0:
+                return i
+    raise ValueError(f"Unclosed {opening!r} in selector: {selector!r}")
+
+
 def _parse_selector_impl(selector: str) -> Dict[str, Any]:
     """
     Internal implementation of selector parsing.
@@ -516,12 +542,7 @@ def _parse_selector_impl(selector: str) -> Dict[str, Any]:
             result["type"] = type_match.group(1).lower()
             selector = selector[len(type_match.group(0)) :].strip()
 
-    # Regexes for parts at the START of the remaining string
-    # Attribute: Starts with [, ends with ], content is non-greedy non-] chars
-    attr_pattern = re.compile(r"^\[\s*([^\s\]]+.*?)\s*\]")
-    # Pseudo: Starts with :, name is letters/hyphen/underscore, optionally followed by (...)
-    pseudo_pattern = re.compile(r"^:([a-zA-Z_\-]+)(?:\((.*?)\))?")
-    # :not() specifically requires careful parenthesis matching later
+    pseudo_pattern = re.compile(r"^:([a-zA-Z_\-]+)")
     not_pseudo_prefix = ":not("
 
     # 2. Iteratively parse attributes and pseudo-classes
@@ -529,9 +550,9 @@ def _parse_selector_impl(selector: str) -> Dict[str, Any]:
         processed_chunk = False
 
         # Check for attribute block `[...]`
-        attr_match = attr_pattern.match(selector)
-        if attr_match:
-            block_content = attr_match.group(1).strip()
+        if selector.startswith("["):
+            end = _closing_delimiter(selector, 0)
+            block_content = selector[1:end].strip()
             # Parse the content inside the block
             # Pattern: name, optional op, optional value
             detail_match = re.match(
@@ -549,7 +570,7 @@ def _parse_selector_impl(selector: str) -> Dict[str, Any]:
                 attributes.append({"name": name, "op": "exists", "value": None})
             else:
                 # Operator exists, value must also exist (even if empty via quotes)
-                if value_str is None:  # Catches invalid [attr=]
+                if not value_str:  # Catches invalid [attr=]
                     raise ValueError(
                         f"Invalid selector: Attribute '[{name}{op}]' must have a value. Use '[{name}{op}\"\"]' for empty string or '[{name}]' for presence. Full selector: '{original_selector_for_error}'"
                     )
@@ -579,28 +600,14 @@ def _parse_selector_impl(selector: str) -> Dict[str, Any]:
                         )
                 attributes.append({"name": name, "op": op, "value": parsed_value})
 
-            selector = selector[attr_match.end() :].strip()
+            selector = selector[end + 1 :].strip()
             processed_chunk = True
             continue
 
         # Check for :not(...) block
         if selector.lower().startswith(not_pseudo_prefix):
             start_index = len(not_pseudo_prefix) - 1  # Index of '('
-            nesting = 1
-            end_index = -1
-            for i in range(start_index + 1, len(selector)):
-                if selector[i] == "(":
-                    nesting += 1
-                elif selector[i] == ")":
-                    nesting -= 1
-                    if nesting == 0:
-                        end_index = i
-                        break
-
-            if end_index == -1:
-                raise ValueError(
-                    f"Mismatched parenthesis in :not() selector near '{selector}'. Full selector: '{original_selector_for_error}'"
-                )
+            end_index = _closing_delimiter(selector, start_index)
 
             inner_selector_str = selector[start_index + 1 : end_index].strip()
             if not inner_selector_str:
@@ -619,66 +626,13 @@ def _parse_selector_impl(selector: str) -> Dict[str, Any]:
         # Check for other pseudo-class blocks `:name` or `:name(...)`
         pseudo_match = pseudo_pattern.match(selector)
         if pseudo_match:
-            # --- NEW: robustly capture arguments that may contain nested parentheses --- #
-            name, args_str = pseudo_match.groups()
+            name = pseudo_match.group(1)
             match_end_idx = pseudo_match.end()
-
-            # If the args_str has unbalanced parens (respecting quotes) or unbalanced
-            # quotes, extend the capture past the initial regex match until everything
-            # is balanced. This handles :contains((Tre) Ofertu), :regex("foo(bar)"),
-            # and other complex patterns.
-            if args_str is not None:
-                # Check if the initial regex capture is correct by verifying
-                # that quotes and parens are balanced within args_str.
-                balance = 0
-                _in_dq = False
-                _in_sq = False
-                for ci, ch in enumerate(args_str):
-                    prev_ch = args_str[ci - 1] if ci > 0 else ""
-                    if prev_ch != "\\":
-                        if ch == '"' and not _in_sq:
-                            _in_dq = not _in_dq
-                        elif ch == "'" and not _in_dq:
-                            _in_sq = not _in_sq
-                        elif not _in_dq and not _in_sq:
-                            if ch == "(":
-                                balance += 1
-                            elif ch == ")":
-                                balance -= 1
-
-                # If the initial regex capture got confused by quotes or nested
-                # parens (e.g. :regex("foo(bar)") where non-greedy .*? stops at
-                # the wrong ")"), rescan from the opening "(" with full
-                # quote/paren awareness to find the correct closing ")".
-                if balance > 0 or _in_dq or _in_sq:
-                    open_paren_pos = 1 + len(name)  # position of '(' in selector
-                    args_start = open_paren_pos + 1
-                    depth = 1
-                    in_dq = False
-                    in_sq = False
-                    i = args_start
-                    while i < len(selector):
-                        char = selector[i]
-                        prev_char = selector[i - 1] if i > 0 else ""
-                        if prev_char != "\\":
-                            if char == '"' and not in_sq:
-                                in_dq = not in_dq
-                            elif char == "'" and not in_dq:
-                                in_sq = not in_sq
-                            elif not in_dq and not in_sq:
-                                if char == "(":
-                                    depth += 1
-                                elif char == ")":
-                                    depth -= 1
-                                    if depth == 0:
-                                        break
-                        i += 1
-                    if depth != 0:
-                        raise ValueError(
-                            f"Mismatched parentheses or quotes in pseudo-class :{name}(). Full selector: '{original_selector_for_error}'"
-                        )
-                    args_str = selector[args_start:i]
-                    match_end_idx = i + 1  # past the closing ')'
+            args_str = None
+            if selector[match_end_idx : match_end_idx + 1] == "(":
+                end = _closing_delimiter(selector, match_end_idx)
+                args_str = selector[match_end_idx + 1 : end]
+                match_end_idx = end + 1
 
             name = name.lower()  # Normalize pseudo-class name
             processed_args = args_str  # Keep as string initially, or None

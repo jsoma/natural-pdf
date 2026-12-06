@@ -148,3 +148,17 @@ def test_flow_region_collection_qa(monkeypatch):
         assert result.answer in ("first-answer", "second-answer")
     finally:
         pdf.close()
+
+
+def test_mutating_parts_updates_bounds_and_occurrence_labels(practice_pdf_fresh):
+    from natural_pdf.flows.region import FlowRegion
+
+    page = practice_pdf_fresh.pages[0]
+    first = page.region(0, 0, 10, 10)
+    second = page.region(15, 15, 20, 20)
+    flow = FlowRegion(None, [first])
+    assert flow.bbox == first.bbox
+    flow.parts.extend([second, first])
+    assert flow.bbox == (0, 0, 20, 20)
+    spec, = flow._get_render_specs(mode="show")
+    assert [h["label"] for h in spec.highlights] == ["FlowPart_1", "FlowPart_2", "FlowPart_3"]

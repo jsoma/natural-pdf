@@ -49,3 +49,14 @@ def test_url_password_error_is_not_misreported_as_download_failure(monkeypatch, 
         assert captured["request"].get_header("User-agent").startswith("natural-pdf/")
     finally:
         pdf.close()
+
+
+def test_export_preserves_requested_order_and_duplicates(tmp_path):
+    import pikepdf
+
+    with npdf.PDF("pdfs/multi-page-table.pdf") as pdf:
+        original_pdf.create_original_pdf([pdf[1], pdf[0], pdf[1]], tmp_path / "out.pdf")
+    with pikepdf.open("pdfs/multi-page-table.pdf") as source, pikepdf.open(tmp_path / "out.pdf") as out:
+        assert [p.Contents.read_bytes() for p in out.pages] == [
+            source.pages[i].Contents.read_bytes() for i in (1, 0, 1)
+        ]
