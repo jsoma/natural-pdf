@@ -292,6 +292,44 @@ def _attrs_match(
     return True
 
 
+def _ws_inverts_ltr_order(
+    ws_c: Dict[str, Any],
+    prev_g: Dict[str, Any],
+    next_g: Dict[str, Any],
+    dir_label: CharDirection,
+) -> bool:
+    """Return True if a horizontal LTR space char sorts outside (prev_g.x0, next_g.x0)."""
+    if dir_label != "ltr" or prev_g["x0"] >= next_g["x0"]:
+        return False
+    ws_x0 = float(ws_c.get("x0", 0.0))
+    return not (prev_g["x0"] < ws_x0 < next_g["x0"])
+
+
+def _boundary_ws_char(
+    ws_c: Dict[str, Any],
+    prev_g: Dict[str, Any],
+    next_g: Optional[Dict[str, Any]],
+    dir_label: CharDirection,
+) -> Dict[str, Any]:
+    """Return a char dict for boundary whitespace, clamping x0 on LTR backward overlap."""
+    if next_g is None or not _ws_inverts_ltr_order(ws_c, prev_g, next_g, dir_label):
+        return ws_c
+    px0 = prev_g["x0"]
+    nx0 = next_g["x0"]
+    x = (px0 + nx0) / 2.0
+    eps = min(1e-6, (nx0 - px0) / 4.0)
+    clamped = dict(ws_c)
+    clamped.update(
+        {
+            "x0": x - eps,
+            "x1": x + eps,
+            "width": 2.0 * eps,
+            "adv": 0.0,
+        }
+    )
+    return clamped
+
+
 def _expand_char_text(text: str) -> str:
     return LIGATURES.get(text, text)
 
@@ -781,6 +819,9 @@ class WordEngine:
         # Group ordered glyphs into TextElement segments.
         # Each entry is (glyph, insert_space_before, attached_ws_glyph).
         segments_raw: List[List[Tuple[Dict[str, Any], bool, Optional[Dict[str, Any]]]]] = []
+        segment_trailing_ws: List[
+            Optional[Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any]]]
+        ] = []
         cur: List[Tuple[Dict[str, Any], bool, Optional[Dict[str, Any]]]] = []
         prev: Optional[Dict[str, Any]] = None
 
@@ -839,6 +880,11 @@ class WordEngine:
                 if attr_split or gap_split:
                     if cur:
                         segments_raw.append(cur)
+                        if explicit_ws is not None:
+                            used_ws_ids.add(id(explicit_ws["c"]))
+                            segment_trailing_ws.append((explicit_ws, prev, g))
+                        else:
+                            segment_trailing_ws.append(None)
                     cur = [(g, False, None)]
                     prev = g
                     continue
@@ -849,7 +895,12 @@ class WordEngine:
                     is_space = True
                     used_ws_ids.add(id(explicit_ws["c"]))
                     attached_ws = (
-                        explicit_ws if _attrs_match(prev, explicit_ws, split_attrs) else None
+                        explicit_ws
+                        if (
+                            _attrs_match(prev, explicit_ws, split_attrs)
+                            and not _ws_inverts_ltr_order(explicit_ws["c"], prev, g, dir_label)
+                        )
+                        else None
                     )
                 elif inject_spaces:
                     is_space = (
@@ -871,6 +922,7 @@ class WordEngine:
 
         if cur:
             segments_raw.append(cur)
+            segment_trailing_ws.append(None)
 
         out: List[Dict[str, Any]] = []
         for seg_idx, seg_items in enumerate(segments_raw):
@@ -891,38 +943,50 @@ class WordEngine:
             if not text:
                 continue
 
-            # Preserve an immediately trailing same-style PDF space char as hidden
-            # boundary layout whitespace (e.g., bold "Site: " before regular text).
-            if options.keep_blank_chars and sorted_ws and ink_glyphs:
-                last_g = ink_glyphs[-1]
-                next_u0 = (
-                    segments_raw[seg_idx + 1][0][0]["u0"]
-                    if seg_idx + 1 < len(segments_raw)
-                    else last_g["u1"] + 0.6 * last_g["size"]
-                )
+            # Preserve explicit boundary whitespace for spatial text extraction
+            # without expanding ink-first word boxes or diluting word decorations.
+            trailing_ws_char: Optional[Dict[str, Any]] = None
+            last_g = ink_glyphs[-1]
+            split_ws_info = segment_trailing_ws[seg_idx]
+            ws_g: Optional[Dict[str, Any]] = None
+            ws_prev_g: Dict[str, Any] = last_g
+            ws_next_g: Optional[Dict[str, Any]] = None
+            if split_ws_info is not None:
+                ws_g, ws_prev_g, ws_next_g = split_ws_info
+            elif seg_idx + 1 == len(segments_raw) and sorted_ws and ink_glyphs:
+                # End of this WordEngine line: another WordEngine line (e.g. a
+                # different font size in OCR text) may still follow on the same
+                # visual textmap line, so retain an immediately trailing space.
                 u_min = last_g["u1"] - 0.15 * last_g["size"]
-                u_max = min(last_g["u1"] + 0.25 * last_g["size"], next_u0 + 0.15 * last_g["size"])
+                u_max = last_g["u1"] + 0.25 * last_g["size"]
                 lo_pos = bisect.bisect_left(ws_u0s, u_min)
                 hi_pos = bisect.bisect_right(ws_u0s, u_max)
-                trailing_ws: Optional[Dict[str, Any]] = None
                 best_dist = float("inf")
                 for i in range(lo_pos, hi_pos):
                     wg = sorted_ws[i]
                     if id(wg["c"]) in used_ws_ids:
                         continue
-                    if wg["u1"] > min(
-                        last_g["u1"] + 0.6 * last_g["size"], next_u0 + 0.15 * last_g["size"]
-                    ):
-                        continue
-                    if not _attrs_match(last_g, wg, split_attrs):
+                    if wg["u1"] > last_g["u1"] + 2.0 * last_g["size"]:
                         continue
                     dist = abs(wg["u0"] - last_g["u1"])
                     if dist < best_dist:
                         best_dist = dist
-                        trailing_ws = wg
-                if trailing_ws is not None:
-                    used_ws_ids.add(id(trailing_ws["c"]))
-                    char_dicts.append(trailing_ws["c"])
+                        ws_g = wg
+                if ws_g is not None:
+                    used_ws_ids.add(id(ws_g["c"]))
+
+            if ws_g is not None:
+                inverts_ltr = ws_next_g is not None and _ws_inverts_ltr_order(
+                    ws_g["c"], ws_prev_g, ws_next_g, dir_label
+                )
+                if (
+                    options.keep_blank_chars
+                    and not inverts_ltr
+                    and _attrs_match(last_g, ws_g, split_attrs)
+                ):
+                    char_dicts.append(ws_g["c"])
+                else:
+                    trailing_ws_char = _boundary_ws_char(ws_g["c"], ws_prev_g, ws_next_g, dir_label)
 
             x0 = min(g["x0"] for g in ink_glyphs)
             top = min(g["top"] for g in ink_glyphs)
@@ -959,6 +1023,8 @@ class WordEngine:
                 "_char_indices": char_indices,
                 "_char_dicts": char_dicts,
             }
+            if trailing_ws_char is not None:
+                word_dict["_trailing_ws"] = trailing_ws_char
 
             for key in attributes_to_preserve:
                 if key == "size" and ang not in (0.0, 180.0):

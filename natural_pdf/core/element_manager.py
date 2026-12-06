@@ -1184,6 +1184,9 @@ class ElementManager:
             # Preserve backing identities even when this word started in the
             # index-only representation; _reindex_words operates by identity.
             word._char_dicts = kept_char_dicts
+            trailing_ws = getattr(word, "_trailing_ws", None)
+            if isinstance(trailing_ws, dict) and id(trailing_ws) in removed_dict_ids:
+                word._trailing_ws = None
             if len(kept_char_dicts) != len(old_char_dicts):
                 kept_dict_ids = {id(item) for item in kept_char_dicts}
                 removed_from_word = {

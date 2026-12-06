@@ -67,6 +67,7 @@ class TextElement(ScalarTextMixin, Element):
         # Backward compatibility: Keep _char_dicts for existing code
         # But prefer _char_indices when available to save memory
         self._char_dicts = obj.pop("_char_dicts", [])
+        self._trailing_ws: Optional[Dict[str, Any]] = obj.pop("_trailing_ws", None)
         self._layout_text_cache: Optional[str] = None
         self._text_manually_set: bool = False
         # Provenance is deliberately separate from the layout/cache flag above.
@@ -166,6 +167,8 @@ class TextElement(ScalarTextMixin, Element):
         self._obj = self._obj.copy()
         self._char_dicts = [char_dict.copy() for char_dict in resolved]
         self._char_indices = []
+        if isinstance(self._trailing_ws, dict):
+            self._trailing_ws = self._trailing_ws.copy()
 
     def _sync_local_char_dicts(self, value: str) -> None:
         """Synchronize detached legacy char dictionaries without silent failure."""

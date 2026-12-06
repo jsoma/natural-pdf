@@ -202,10 +202,18 @@ def _synthetic_space_char(
     next_char: Dict[str, Any],
 ) -> Dict[str, Any]:
     """Create a positioned space char between two native character dicts."""
-    px1 = float(prev_char.get("x1", prev_char.get("x0", 0)) or 0)
+    px0 = float(prev_char.get("x0", 0) or 0)
+    px1 = float(prev_char.get("x1", px0) or px0)
     nx0 = float(next_char.get("x0", next_char.get("x1", px1)) or px1)
-    x = (px1 + nx0) / 2
-    epsilon = 1e-6
+    if px1 < nx0:
+        x = (px1 + nx0) / 2
+        epsilon = 1e-6
+    elif px0 < nx0:
+        x = (px0 + nx0) / 2
+        epsilon = min(1e-6, (nx0 - px0) / 4)
+    else:
+        x = (px1 + nx0) / 2
+        epsilon = 1e-6
 
     top = min(float(prev_char.get("top", 0) or 0), float(next_char.get("top", 0) or 0))
     bottom = max(
@@ -243,13 +251,28 @@ def _expand_word_chars_for_injected_spaces(
     raw_text = "".join(c.get("text", "") for c in char_dicts)
     if not raw_text or word_text == raw_text:
         return char_dicts
-    if word_text.replace(" ", "") != raw_text:
+    raw_non_ws = "".join(ch for ch in raw_text if not ch.isspace())
+    if word_text.replace(" ", "") != raw_non_ws:
         return None
 
     expanded: List[Dict[str, Any]] = []
     raw_index = 0
+    # Preserve any leading whitespace chars already present in char_dicts
+    while raw_index < len(char_dicts) and (char_dicts[raw_index].get("text", "") or "").isspace():
+        expanded.append(char_dicts[raw_index])
+        raw_index += 1
+
     for char in word_text:
         if char == " ":
+            if raw_index < len(char_dicts) and (
+                char_dicts[raw_index].get("text", "") or ""
+            ).isspace():
+                while raw_index < len(char_dicts) and (
+                    char_dicts[raw_index].get("text", "") or ""
+                ).isspace():
+                    expanded.append(char_dicts[raw_index])
+                    raw_index += 1
+                continue
             if raw_index <= 0 or raw_index >= len(char_dicts):
                 return None
             expanded.append(_synthetic_space_char(char_dicts[raw_index - 1], char_dicts[raw_index]))
@@ -260,18 +283,24 @@ def _expand_word_chars_for_injected_spaces(
         expanded.append(char_dicts[raw_index])
         raw_index += 1
 
+    # Preserve any trailing whitespace chars already present in char_dicts
+    while raw_index < len(char_dicts) and (char_dicts[raw_index].get("text", "") or "").isspace():
+        expanded.append(char_dicts[raw_index])
+        raw_index += 1
+
     if raw_index != len(char_dicts):
         return None
     return expanded
 
 
 def word_elements_to_textmap_char_dicts(word_elements: Iterable[Any]) -> List[Dict[str, Any]]:
-    """Collect word chars while preserving word-engine-injected spaces.
+    """Collect word chars while preserving word-engine-injected and boundary spaces.
 
     The word engine can merge tightly spaced glyphs and inject spaces into the
-    word text. Feeding only the original glyph chars back into chars_to_textmap
-    loses those inferred spaces, so we reinsert them as lightweight synthetic
-    space chars when the word text otherwise matches the raw glyph sequence.
+    word text, or record an explicit boundary space separating adjacent word
+    elements without expanding ink-first word boxes. Feeding only the ink glyph
+    chars back into chars_to_textmap loses those spaces, so we reinsert them
+    here.
     """
     all_char_dicts: List[Dict[str, Any]] = []
     for word in word_elements:
@@ -287,9 +316,14 @@ def word_elements_to_textmap_char_dicts(word_elements: Iterable[Any]) -> List[Di
             expanded = _expand_word_chars_for_injected_spaces(char_dicts, word_text)
             if expanded is not None:
                 all_char_dicts.extend(expanded)
-                continue
+            else:
+                all_char_dicts.extend(char_dicts)
+        else:
+            all_char_dicts.extend(char_dicts)
 
-        all_char_dicts.extend(char_dicts)
+        trailing_ws = getattr(word, "_trailing_ws", None)
+        if isinstance(trailing_ws, dict):
+            all_char_dicts.append(trailing_ws)
     return all_char_dicts
 
 
