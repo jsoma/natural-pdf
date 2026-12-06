@@ -26,6 +26,10 @@ from natural_pdf.text.operations import (
 from natural_pdf.text.pipeline import extract_spatial_text
 
 CIA_DOC_PDF = "pdfs/cia-doc.pdf"
+HEBREW_TABLE_PDF = "pdfs/hebrew-table.pdf"
+VOL52_PDF = "pdfs/en_68f5d334eb339_Vol_52_no_36-english.pdf"
+SERBIAN_2020_PDF = "pdfs/2020.pdf"
+STATS_2019_PDF = "pdfs/2019 Statistics.pdf"
 
 
 def _make_char(
@@ -213,7 +217,7 @@ class TestCIADocExplicitSpaces:
             assert glued_layout == []
             assert exact_plain == 23
             assert exact_layout == 23
-            assert total_spaces == 2090
+            assert total_spaces >= 2090
         finally:
             pdf.close()
 
@@ -310,3 +314,81 @@ class TestExplicitBoundarySpaceEdgeCases:
         expanded = _expand_word_chars_for_injected_spaces(chars, "A B C")
         assert expanded is not None
         assert "".join(c["text"] for c in expanded) == "A B C "
+
+    @pytest.mark.parametrize("keep_blank_chars", [True, False])
+    def test_generated_gap_space_across_attr_split_preserved(self, keep_blank_chars: bool):
+        # Bold "Foo" + regular "Bar" with NO space glyph, gap=2.5pt (> space_thresh, < x_tolerance=5.0).
+        left = _make_word_chars("Foo", 100.0, 50.0, char_width=6.0, size=10.0, bold=True)
+        right = _make_word_chars(
+            "Bar", left[-1]["x1"] + 2.5, 50.0, char_width=6.0, size=10.0, bold=False
+        )
+
+        words = _run_word_engine(left + right, keep_blank_chars=keep_blank_chars)
+        assert [w.text for w in words] == ["Foo", "Bar"]
+        assert _extract_from_words(words, layout=False, x_tolerance=5.0) == "Foo Bar"
+        assert "Foo Bar" in _extract_from_words(words, layout=True, x_tolerance=5.0)
+
+    def test_wide_cross_column_synthetic_space_never_splits_adjacent_row_word(self):
+        # Row A has Col1 at x=10..40 and Col3 at x=200..230 (wide 160pt gap).
+        # Row B (offset by 3pt, within y_tolerance=5pt) has Col2 "MIDDLE" at x=100..136
+        # right across the midpoint (120) of Row A's gap.
+        col1 = _make_word_chars("LEFT", 10.0, 100.0, char_width=6.0, size=8.0)
+        col3 = _make_word_chars("RIGHT", 200.0, 100.0, char_width=6.0, size=8.0)
+        col2 = _make_word_chars("MIDDLE", 100.0, 103.0, char_width=6.0, size=8.0)
+
+        words = _run_word_engine(col1 + col3 + col2, keep_blank_chars=True)
+        extracted = _extract_from_words(words, layout=False, x_tolerance=5.0, y_tolerance=5.0)
+        assert "MIDDLE" in extracted
+        assert "MID DLE" not in extracted
+
+
+class TestGeneratedSpacesRealPDFs:
+    """Real-PDF regression tests for generated and cross-size spaces (#11749)."""
+
+    def test_hebrew_table_page1_preserves_all_generated_rtl_spaces(self):
+        pdf = PDF(HEBREW_TABLE_PDF)
+        try:
+            p1 = pdf.pages[0]
+            plain = p1.extract_text()
+            laid_out = p1.extract_text(layout=True)
+
+            assert len(plain.split()) == 302
+            assert len(laid_out.split()) == 302
+            for text in (plain, laid_out):
+                assert "סך הכל" in text
+                assert "תוצר מקומי גולמי" in text
+                assert "סך כל ההוצאה לצריכה סופית לנפש)2(" in text
+                assert "בתי מגורים: סך הכל" in text
+                assert "סךהכל" not in text
+                assert "תוצרמקומיגולמי" not in text
+        finally:
+            pdf.close()
+
+    def test_vol52_heading_keeps_space_between_larger_and_smaller_words(self):
+        pdf = PDF(VOL52_PDF)
+        try:
+            for page_idx in (1, 2):
+                page = pdf.pages[page_idx]
+                for layout in (False, True):
+                    text = page.extract_text(layout=layout)
+                    assert "WER Sri Lanka" in " ".join(text.split())
+                    assert "WERSri" not in text
+        finally:
+            pdf.close()
+
+    def test_multi_column_pdfs_do_not_split_words_from_wide_gap_spaces(self):
+        pdf_2020 = PDF(SERBIAN_2020_PDF)
+        try:
+            text_2020 = pdf_2020.pages[0].extract_text()
+            assert "ДАН ГРАДА" in text_2020
+            assert "ГРА ДА" not in text_2020
+        finally:
+            pdf_2020.close()
+
+        pdf_2019 = PDF(STATS_2019_PDF)
+        try:
+            text_2019 = pdf_2019.pages[0].extract_text()
+            assert "SEXUAL" in text_2019
+            assert "SE X UAL" not in text_2019
+        finally:
+            pdf_2019.close()

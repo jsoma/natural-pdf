@@ -11,6 +11,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from pdfplumber.utils.text import LIGATURES
 
 from natural_pdf.elements.text import TextElement
+from natural_pdf.text.operations import _synthetic_space_char
 from natural_pdf.utils.bidi_mirror import mirror_brackets
 
 logger = logging.getLogger(__name__)
@@ -648,46 +649,46 @@ class WordEngine:
                         ordered_g = ln["ordered_glyphs"]
                         u0s = ln["u0s"]
                         pos = bisect.bisect_left(u0s, wg["u0"])
-                        # Compare against the nearest ink glyph(s) along u
-                        ref: Optional[Dict[str, Any]] = None
-                        dist_u = float("inf")
+                        # Check both adjacent ink neighbors along u so a smaller space
+                        # between a larger heading glyph and a body glyph still matches.
                         for cand_pos in (pos - 1, pos):
-                            if 0 <= cand_pos < len(ordered_g):
-                                g_ref = ordered_g[cand_pos]
-                                if g_ref["u0"] <= wg["u0"] <= g_ref["u1"]:
-                                    d_u = 0.0
-                                else:
-                                    d_u = min(
-                                        abs(wg["u0"] - g_ref["u1"]),
-                                        abs(g_ref["u0"] - wg["u1"]),
-                                    )
-                                if d_u < dist_u:
-                                    dist_u = d_u
-                                    ref = g_ref
-                        if ref is None:
-                            continue
+                            if not (0 <= cand_pos < len(ordered_g)):
+                                continue
+                            ref = ordered_g[cand_pos]
+                            if ref["u0"] <= wg["u0"] <= ref["u1"]:
+                                d_u = 0.0
+                            else:
+                                d_u = min(
+                                    abs(wg["u0"] - ref["u1"]),
+                                    abs(ref["u0"] - wg["u1"]),
+                                )
 
-                        min_s = min(wg_size, ref["size"])
-                        max_s = max(wg_size, ref["size"])
-                        if max_s > SIZE_RATIO_MAX * min_s:
-                            continue
+                            min_s = min(wg_size, ref["size"])
+                            max_s = max(wg_size, ref["size"])
+                            vert_contained = (
+                                wg["v0"] >= ref["v0"] - 0.15 * ref["size"]
+                                and wg["v1"] <= ref["v1"] + 0.15 * ref["size"]
+                            )
+                            size_ratio_limit = 2.5 if vert_contained else SIZE_RATIO_MAX
+                            if max_s > size_ratio_limit * min_s:
+                                continue
 
-                        y_limit, anchor_limit, cross_slack = _line_y_gates(
-                            options, min_s, min(min_s, ln["first_size"])
-                        )
-                        dv = abs(wg_base - ref["baseline"])
-                        if dv > y_limit:
-                            continue
-                        if abs(wg_base - ln["first_baseline"]) > anchor_limit:
-                            continue
-                        cross_overlap = min(wg["v1"], ref["v1"]) - max(wg["v0"], ref["v0"])
-                        if cross_overlap < -cross_slack:
-                            continue
+                            y_limit, anchor_limit, cross_slack = _line_y_gates(
+                                options, min_s, min(min_s, ln["first_size"])
+                            )
+                            dv = abs(wg_base - ref["baseline"])
+                            if dv > y_limit:
+                                continue
+                            if abs(wg_base - ln["first_baseline"]) > anchor_limit:
+                                continue
+                            cross_overlap = min(wg["v1"], ref["v1"]) - max(wg["v0"], ref["v0"])
+                            if cross_overlap < -cross_slack:
+                                continue
 
-                        score = (dv, dist_u)
-                        if best_ws_score is None or score < best_ws_score:
-                            best_ws_score = score
-                            best_ws_line = ln
+                            score = (dv, d_u)
+                            if best_ws_score is None or score < best_ws_score:
+                                best_ws_score = score
+                                best_ws_line = ln
 
                     if best_ws_line is not None:
                         best_ws_line["ws_glyphs"].append(wg)
@@ -820,7 +821,7 @@ class WordEngine:
         # Each entry is (glyph, insert_space_before, attached_ws_glyph).
         segments_raw: List[List[Tuple[Dict[str, Any], bool, Optional[Dict[str, Any]]]]] = []
         segment_trailing_ws: List[
-            Optional[Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any]]]
+            Optional[Tuple[Optional[Dict[str, Any]], Dict[str, Any], Dict[str, Any]]]
         ] = []
         cur: List[Tuple[Dict[str, Any], bool, Optional[Dict[str, Any]]]] = []
         prev: Optional[Dict[str, Any]] = None
@@ -883,6 +884,12 @@ class WordEngine:
                         if explicit_ws is not None:
                             used_ws_ids.add(id(explicit_ws["c"]))
                             segment_trailing_ws.append((explicit_ws, prev, g))
+                        elif inject_spaces and (
+                            gap >= space_thresh
+                            if options.space_gap_ratio is not None
+                            else gap > space_thresh
+                        ):
+                            segment_trailing_ws.append((None, prev, g))
                         else:
                             segment_trailing_ws.append(None)
                     cur = [(g, False, None)]
@@ -929,12 +936,15 @@ class WordEngine:
             text_parts: List[str] = []
             char_dicts: List[Dict[str, Any]] = []
             ink_glyphs: List[Dict[str, Any]] = []
+            injected_ws: List[Dict[str, Any]] = []
 
             for g, space_before, ws_g in seg_items:
                 if space_before:
                     text_parts.append(" ")
                     if ws_g is not None:
                         char_dicts.append(ws_g["c"])
+                    elif ink_glyphs:
+                        injected_ws.append(_synthetic_space_char(ink_glyphs[-1]["c"], g["c"]))
                 text_parts.append(_expand_char_text(g["text"]))
                 char_dicts.append(g["c"])
                 ink_glyphs.append(g)
@@ -943,8 +953,8 @@ class WordEngine:
             if not text:
                 continue
 
-            # Preserve explicit boundary whitespace for spatial text extraction
-            # without expanding ink-first word boxes or diluting word decorations.
+            # Preserve explicit and gap-generated boundary whitespace for spatial text
+            # extraction without expanding ink-first word boxes or diluting decorations.
             trailing_ws_char: Optional[Dict[str, Any]] = None
             last_g = ink_glyphs[-1]
             split_ws_info = segment_trailing_ws[seg_idx]
@@ -953,6 +963,8 @@ class WordEngine:
             ws_next_g: Optional[Dict[str, Any]] = None
             if split_ws_info is not None:
                 ws_g, ws_prev_g, ws_next_g = split_ws_info
+                if ws_g is None:
+                    trailing_ws_char = _synthetic_space_char(ws_prev_g["c"], ws_next_g["c"])
             elif seg_idx + 1 == len(segments_raw) and sorted_ws and ink_glyphs:
                 # End of this WordEngine line: another WordEngine line (e.g. a
                 # different font size in OCR text) may still follow on the same
@@ -1025,6 +1037,8 @@ class WordEngine:
             }
             if trailing_ws_char is not None:
                 word_dict["_trailing_ws"] = trailing_ws_char
+            if injected_ws:
+                word_dict["_injected_ws"] = injected_ws
 
             for key in attributes_to_preserve:
                 if key == "size" and ang not in (0.0, 180.0):

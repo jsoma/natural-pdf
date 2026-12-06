@@ -205,9 +205,14 @@ def _synthetic_space_char(
     px0 = float(prev_char.get("x0", 0) or 0)
     px1 = float(prev_char.get("x1", px0) or px0)
     nx0 = float(next_char.get("x0", next_char.get("x1", px1)) or px1)
+    size = float(prev_char.get("size", 0) or next_char.get("size", 0) or 0)
     if px1 < nx0:
-        x = (px1 + nx0) / 2
-        epsilon = 1e-6
+        half_gap = (nx0 - px1) / 2
+        # Keep wide cross-column spaces immediately after prev_char so they never
+        # land inside text from an intermediate column on a visually adjacent row.
+        offset = min(half_gap, 0.25 * size) if size > 0 else half_gap
+        x = px1 + offset
+        epsilon = min(1e-6, offset / 4) if offset > 0 else 1e-6
     elif px0 < nx0:
         x = (px0 + nx0) / 2
         epsilon = min(1e-6, (nx0 - px0) / 4)
@@ -308,18 +313,23 @@ def word_elements_to_textmap_char_dicts(word_elements: Iterable[Any]) -> List[Di
         if not char_dicts:
             continue
 
-        word_obj = getattr(word, "_obj", {})
-        word_text = word_obj.get("text") if isinstance(word_obj, dict) else None
-        if not isinstance(word_text, str):
-            word_text = getattr(word, "text", None)
-        if isinstance(word_text, str):
-            expanded = _expand_word_chars_for_injected_spaces(char_dicts, word_text)
-            if expanded is not None:
-                all_char_dicts.extend(expanded)
+        injected_ws = getattr(word, "_injected_ws", None)
+        if isinstance(injected_ws, list) and injected_ws:
+            all_char_dicts.extend(char_dicts)
+            all_char_dicts.extend(injected_ws)
+        else:
+            word_obj = getattr(word, "_obj", {})
+            word_text = word_obj.get("text") if isinstance(word_obj, dict) else None
+            if not isinstance(word_text, str):
+                word_text = getattr(word, "text", None)
+            if isinstance(word_text, str):
+                expanded = _expand_word_chars_for_injected_spaces(char_dicts, word_text)
+                if expanded is not None:
+                    all_char_dicts.extend(expanded)
+                else:
+                    all_char_dicts.extend(char_dicts)
             else:
                 all_char_dicts.extend(char_dicts)
-        else:
-            all_char_dicts.extend(char_dicts)
 
         trailing_ws = getattr(word, "_trailing_ws", None)
         if isinstance(trailing_ws, dict):
