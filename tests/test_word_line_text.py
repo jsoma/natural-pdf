@@ -201,6 +201,25 @@ def test_large_title_does_not_join_two_address_lines(tmp_path):
         pdf.close()
 
 
+def test_title_beside_two_lines_joins_the_line_its_top_is_level_with(tmp_path):
+    # The title's top is 2.7 pt below the first address line's top and 4.3 pt
+    # above the second's, but its centre is nearer the second line's centre.
+    path = _page_pdf(
+        tmp_path / "address_level.pdf",
+        "BT /FNPF 11 Tf 1 0 0 1 252 734 Tm (City Of Laredo) Tj ET\n"
+        "BT /FNPF 5.5 Tf 1 0 0 1 470 741 Tm (1110 HOUSTON STREET) Tj ET\n"
+        "BT /FNPF 5.5 Tf 1 0 0 1 470 734 Tm (LAREDO, TEXAS 78040) Tj ET\n",
+    )
+    pdf = PDF(str(path))
+    try:
+        assert pdf.pages[0].extract_text().splitlines() == [
+            "City Of Laredo 1110 HOUSTON STREET",
+            "LAREDO, TEXAS 78040",
+        ]
+    finally:
+        pdf.close()
+
+
 def test_superscript_inside_a_phrase_follows_its_letter(tmp_path):
     path = _page_pdf(
         tmp_path / "sup_in_phrase.pdf",

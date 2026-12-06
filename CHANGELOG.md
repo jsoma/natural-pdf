@@ -6,7 +6,7 @@
 
 - Plain `extract_text()` (`layout=False`) now builds text from the word
   engine's lines instead of re-clustering characters with pdfplumber's char
-  map. Text is unchanged on 77.5% of 4,794 test pages, and no page loses or
+  map. Text is unchanged on 78.0% of 4,794 test pages, and no page loses or
   gains characters. The differences are in line grouping: overlapping lines no
   longer interleave letter by letter, a label and value a few points apart
   stay on one line, stacked lines are never joined through a taller item

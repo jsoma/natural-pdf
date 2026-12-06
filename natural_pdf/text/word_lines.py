@@ -546,7 +546,10 @@ def _row_fit(members: Sequence[_Line], line: _Line) -> Optional[float]:
                 member.centre - line.centre
             ) <= 0.6 * min(member.height, line.height)
         if fits:
-            distance = abs(member.centre - line.centre)
+            # Beside a member, the nearest top wins, as in the char map, which
+            # pairs a label with the line it starts level with. Lines that
+            # overlap compare centres.
+            distance = abs(member.top - line.top) if beside else abs(member.centre - line.centre)
             if best is None or distance < best:
                 best = distance
     return best
