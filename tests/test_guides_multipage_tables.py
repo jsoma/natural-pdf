@@ -131,3 +131,14 @@ def test_flow_skips_repeated_header_after_blank_top_margin(ledger):
         ["Apple2", "2"],
         ["Pear", "3"],
     ]
+
+
+@pytest.mark.parametrize(("filename", "shape"), [
+    ("multi-page-table.pdf", (6, 5)),
+    ("2020.pdf", (17, 10)),
+    ("2019 Statistics.pdf", (4, 8)),
+])
+def test_auto_preserves_ruled_tables_with_touching_text(filename, shape):
+    with PDF(f"pdfs/{filename}") as pdf:
+        tables = pdf[0].extract_tables()
+        assert shape in [(len(table), max(map(len, table))) for table in tables]

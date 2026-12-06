@@ -22,9 +22,10 @@ def _tabular(rows):
 def _table_lines(words, height):
     """Use page-local gaps wide enough to separate columns at this font size."""
     lines = []
+    baseline = None
     for word in sorted(words, key=lambda w: (w.top + w.bottom) / 2):
         center = (word.top + word.bottom) / 2
-        if not lines or center - baseline > height / 2:
+        if baseline is None or center - baseline > height / 2:
             lines.append([])
             baseline = center
         lines[-1].append(word)
@@ -135,11 +136,30 @@ def _cuts_word(table, words):
             horizontal[y].add((x0, x1))
     xs, ys = sorted(vertical), sorted(horizontal)
     for word in words:
-        for x in xs[bisect_right(xs, word.x0) : bisect_left(xs, word.x1)]:
-            if any(top < word.bottom and word.top < bottom for top, bottom in vertical[x]):
+        borders_x = xs[bisect_right(xs, word.x0) : bisect_left(xs, word.x1)]
+        borders_y = ys[bisect_right(ys, word.top) : bisect_left(ys, word.bottom)]
+        if not borders_x and not borders_y:
+            continue
+        # pdfplumber assigns glyphs to cells by their centers. An ascender
+        # or descender can cross a rule while the word stays in one cell.
+        # Adjacent form markers can be grouped into a single symbol run
+        # across cells. Keep the ruled grid and its individual markers.
+        if not any(char.isalnum() for char in word.text):
+            continue
+        chars = word.chars
+        if chars:
+            centers_x = [(c.x0 + c.x1) / 2 for c in chars]
+            centers_y = [(c.top + c.bottom) / 2 for c in chars]
+            left, right = min(centers_x), max(centers_x)
+            top, bottom = min(centers_y), max(centers_y)
+        else:
+            # Replacement text can have a word box without glyph geometry.
+            left, right, top, bottom = word.x0, word.x1, word.top, word.bottom
+        for x in borders_x:
+            if left < x <= right and any(a <= bottom and top < b for a, b in vertical[x]):
                 return True
-        for y in ys[bisect_right(ys, word.top) : bisect_left(ys, word.bottom)]:
-            if any(left < word.x1 and word.x0 < right for left, right in horizontal[y]):
+        for y in borders_y:
+            if top < y <= bottom and any(a <= right and left < b for a, b in horizontal[y]):
                 return True
     return False
 
