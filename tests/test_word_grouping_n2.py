@@ -428,12 +428,20 @@ def test_combining_marks_attach_to_base_glyph():
     assert [w.text for w in words] == ["cafe\u0301"]
 
 
-def _write_minimal_helvetica_pdf(path, placements: List[Tuple[str, float, float, float]]) -> None:
-    """Write a minimal single-page Helvetica PDF placing `(text, x, y_pdf, font_size)` items."""
+def _write_minimal_helvetica_pdf(
+    path,
+    placements: List[Tuple[str, float, float, float]],
+    *,
+    lines: List[Tuple[float, float, float, float]] | None = None,
+) -> None:
+    """Write a minimal single-page Helvetica PDF placing `(text, x, y_pdf, font_size)` items
+    and optional horizontal vector strokes `(x0, y0_pdf, x1, y1_pdf)`."""
     stream_lines = []
     for text, x, y, size in placements:
         escaped = text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
         stream_lines.append(f"BT /F1 {size:g} Tf 1 0 0 1 {x:g} {y:g} Tm ({escaped}) Tj ET")
+    for x0, y0, x1, y1 in lines or ():
+        stream_lines.append(f"0.6 w {x0:g} {y0:g} m {x1:g} {y1:g} l S")
     stream = "\n".join(stream_lines).encode("ascii")
 
     objects = [
@@ -621,5 +629,154 @@ def test_skip_ink_underline_bridges_descender_cutouts():
         ("but", False),
         ("OK", True),
     ]
+
+
+def _measure_char_spans(pdf_path, line_y_top_hint: float) -> List[Dict[str, Any]]:
+    """Return non-space pdfplumber char dicts near `line_y_top_hint` sorted left-to-right."""
+    pdf = PDF(str(pdf_path))
+    try:
+        chars = [
+            c
+            for c in pdf.pages[0]._page.chars
+            if not c["text"].isspace() and abs(c["top"] - line_y_top_hint) < 10.0
+        ]
+        return sorted(chars, key=lambda c: c["x0"])
+    finally:
+        pdf.close()
+
+
+def test_generated_pdf_strike_word_and_partial_word_boundaries(tmp_path):
+    """Generated PDF with `I ~did not~ go` and `un~believ~able` splits on strike boundaries."""
+    probe_path = tmp_path / "strike_probe.pdf"
+    placements = [
+        ("I did not go", 40.0, 240.0, 12.0),
+        ("unbelievable", 40.0, 200.0, 12.0),
+    ]
+    _write_minimal_helvetica_pdf(probe_path, placements)
+
+    # MediaBox height is 300; y_pdf = 300 - y_top.
+    line1_chars = _measure_char_spans(probe_path, 300.0 - 240.0 - 9.0)
+    # "did not" spans chars index 1 ('d') through 6 ('t') in non-space order: I d i d n o t g o
+    did_start = line1_chars[1]["x0"]
+    not_end = line1_chars[6]["x1"]
+    mid_y1 = 300.0 - (line1_chars[1]["top"] + line1_chars[1]["bottom"]) / 2.0
+
+    line2_chars = _measure_char_spans(probe_path, 300.0 - 200.0 - 9.0)
+    # "believ" spans chars index 2 ('b') through 7 ('v') in: u n b e l i e v a b l e
+    believ_start = line2_chars[2]["x0"]
+    believ_end = line2_chars[7]["x1"]
+    mid_y2 = 300.0 - (line2_chars[2]["top"] + line2_chars[2]["bottom"]) / 2.0
+
+    pdf_path = tmp_path / "strike_boundaries.pdf"
+    _write_minimal_helvetica_pdf(
+        pdf_path,
+        placements,
+        lines=[
+            (did_start, mid_y1, not_end, mid_y1),
+            (believ_start, mid_y2, believ_end, mid_y2),
+        ],
+    )
+
+    pdf = PDF(str(pdf_path))
+    try:
+        page = pdf.pages[0]
+        words = page.find_all("text")
+        by_line = sorted(
+            [(w.top, w.x0, w.text, bool(w._obj.get("strike"))) for w in words],
+            key=lambda item: (round(item[0], 1), item[1]),
+        )
+        got = [(text, struck) for _, _, text, struck in by_line]
+        assert got == [
+            ("I", False),
+            ("did not", True),
+            ("go", False),
+            ("un", False),
+            ("believ", True),
+            ("able", False),
+        ]
+        extracted_lines = page.extract_text().splitlines()
+        assert extracted_lines == ["I did not go", "unbelievable"]
+    finally:
+        pdf.close()
+
+
+def test_generated_pdf_underlined_plain_underlined_and_skip_ink_span(tmp_path):
+    """Underlined-plain-underlined lines (including a narrow 1-letter plain word) stay split,
+    partial-word underlines split, and skip-ink single-glyph cutouts in `Connaughton` stay whole."""
+    probe_path = tmp_path / "underline_probe.pdf"
+    placements = [
+        ("Hello and world", 40.0, 250.0, 12.0),
+        ("Hello I world", 40.0, 220.0, 12.0),
+        ("Mary Connaughton", 40.0, 190.0, 12.0),
+        ("unbelievable", 40.0, 160.0, 12.0),
+    ]
+    _write_minimal_helvetica_pdf(probe_path, placements)
+
+    l1 = _measure_char_spans(probe_path, 300.0 - 250.0 - 9.0)
+    ul_y1 = 300.0 - (l1[0]["bottom"] - 0.5)
+    # "Hello" = 0..4, "and" = 5..7, "world" = 8..12
+    l1_lines = [
+        (l1[0]["x0"], ul_y1, l1[4]["x1"], ul_y1),
+        (l1[8]["x0"], ul_y1, l1[12]["x1"], ul_y1),
+    ]
+
+    l2 = _measure_char_spans(probe_path, 300.0 - 220.0 - 9.0)
+    ul_y2 = 300.0 - (l2[0]["bottom"] - 0.5)
+    # "Hello" = 0..4, "I" = 5, "world" = 6..10 (tight gap around narrow 'I' < 0.75 * height)
+    l2_lines = [
+        (l2[0]["x0"], ul_y2, l2[4]["x1"] + 1.0, ul_y2),
+        (l2[6]["x0"] - 1.0, ul_y2, l2[10]["x1"], ul_y2),
+    ]
+
+    l3 = _measure_char_spans(probe_path, 300.0 - 190.0 - 9.0)
+    ul_y3 = 300.0 - (l3[0]["bottom"] - 0.5)
+    # "MaryConnaughton": M(0)a(1)r(2)y(3) C(4)o(5)n(6)n(7)a(8)u(9)g(10)h(11)t(12)o(13)n(14)
+    # Skip-ink cutouts right under 'y' and 'g' (single-glyph span).
+    l3_lines = [
+        (l3[0]["x0"], ul_y3, l3[3]["x0"], ul_y3),
+        (l3[3]["x1"] - 1.5, ul_y3, l3[10]["x0"], ul_y3),
+        (l3[10]["x1"] + 0.2, ul_y3, l3[14]["x1"], ul_y3),
+    ]
+
+    l4 = _measure_char_spans(probe_path, 300.0 - 160.0 - 9.0)
+    ul_y4 = 300.0 - (l4[0]["bottom"] - 0.5)
+    l4_lines = [(l4[2]["x0"], ul_y4, l4[7]["x1"], ul_y4)]
+
+    pdf_path = tmp_path / "underline_boundaries.pdf"
+    _write_minimal_helvetica_pdf(
+        pdf_path,
+        placements,
+        lines=l1_lines + l2_lines + l3_lines + l4_lines,
+    )
+
+    pdf = PDF(str(pdf_path))
+    try:
+        page = pdf.pages[0]
+        words = page.find_all("text")
+        by_line = sorted(
+            [(w.top, w.x0, w.text, bool(w._obj.get("underline"))) for w in words],
+            key=lambda item: (round(item[0], 1), item[1]),
+        )
+        got = [(text, ul) for _, _, text, ul in by_line]
+        assert got == [
+            ("Hello", True),
+            ("and", False),
+            ("world", True),
+            ("Hello", True),
+            ("I", False),
+            ("world", True),
+            ("Mary Connaughton", True),
+            ("un", False),
+            ("believ", True),
+            ("able", False),
+        ]
+        assert page.extract_text().splitlines() == [
+            "Hello and world",
+            "Hello I world",
+            "Mary Connaughton",
+            "unbelievable",
+        ]
+    finally:
+        pdf.close()
 
 

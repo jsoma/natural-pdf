@@ -104,7 +104,7 @@ UNDERLINE_DEFAULTS = {
     "coverage_ratio": 0.8,
     "band_frac": 0.25,
     "below_pad": 0.7,
-    "skip_ink_gap_frac": 0.75,
+    "skip_ink_width_ratio": 1.15,
 }
 
 HIGHLIGHT_DEFAULTS = {
@@ -325,10 +325,7 @@ class DecorationDetector:
             lo = bisect_left(cand_mid, band_top)
             hi = bisect_right(cand_mid, band_bottom)
             in_band = [(lx0, lx1) for lx0, _ly0, lx1, _ly1 in candidates[lo:hi]]
-            bridge_gap = max(
-                UNDERLINE_DEFAULTS["skip_ink_gap_frac"] * height,
-                1.15 * width,
-            )
+            bridge_gap = UNDERLINE_DEFAULTS["skip_ink_width_ratio"] * width
             if (
                 _union_coverage(x0, x1, in_band, bridge_gap=bridge_gap)
                 >= UNDERLINE_DEFAULTS["coverage_ratio"]
