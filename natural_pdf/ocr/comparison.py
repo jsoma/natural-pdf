@@ -845,13 +845,14 @@ class OcrComparison:
 
         return _HtmlDisplay(html)
 
-    def apply(self, engine: str, *, replace: OCRReplaceMode = "ocr") -> Any:
+    def apply(self, engine: str, *, replace: OCRReplaceMode = "all") -> Any:
         """Persist the chosen engine's OCR elements to the page.
 
         Args:
             engine: Engine name whose results to keep.
-            replace: ``"ocr"`` (default) replaces prior OCR artifacts,
-                ``"all"`` replaces all text, and ``"none"`` appends.
+            replace: ``"all"`` (default) replaces native and OCR text.
+                ``"ocr"`` replaces prior OCR and keeps native text.
+                ``"none"`` appends results.
         """
         replace_mode = normalize_ocr_replace_mode(replace)
 

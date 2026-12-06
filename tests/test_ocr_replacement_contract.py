@@ -724,3 +724,28 @@ def test_ocr_replace_removes_generated_vlm_tables_but_preserves_user_regions(
 
     assert user_table in page.iter_regions()
     assert generated[0] not in page.iter_regions()
+
+
+@pytest.mark.parametrize("scope", ["page", "region"])
+def test_default_ocr_replaces_in_scope_text_on_every_run(monkeypatch, practice_pdf_fresh, scope):
+    _disable_ocr_cache(monkeypatch)
+    page = practice_pdf_fresh.pages[0]
+    native = list(page.words)
+    region = page.create_region(*native[0].bbox)
+    target = region if scope == "region" else page
+    outside = [w for w in native if scope == "region" and not region.is_element_center_inside(w)]
+    if scope == "region":
+        assert outside
+    monkeypatch.setattr(
+        "natural_pdf.services.ocr_service.run_ocr",
+        lambda **kwargs: OCRRunResult(
+            results=[{"bbox": [10, 10, 90, 80], "text": "recognized", "confidence": 1.0}],
+            image_size=(100, 100),
+            engine_type="classic",
+        ),
+    )
+
+    for _ in range(2):
+        target.apply_ocr()
+        assert [w.text for w in _ocr_words(page)] == ["recognized"]
+        assert [w for w in page.words if w.source != "ocr"] == outside

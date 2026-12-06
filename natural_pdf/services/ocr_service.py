@@ -20,7 +20,11 @@ from natural_pdf.ocr.ocr_provider import (
     resolve_ocr_languages,
     resolve_ocr_min_confidence,
 )
-from natural_pdf.ocr.replacement import OCRReplaceMode, normalize_ocr_replace_mode
+from natural_pdf.ocr.replacement import (
+    DEFAULT_OCR_REPLACE,
+    OCRReplaceMode,
+    normalize_ocr_replace_mode,
+)
 from natural_pdf.ocr.unified_dispatch import get_registry, run_ocr
 
 logger = logging.getLogger(__name__)
@@ -1089,7 +1093,7 @@ class OCRService:
         resolution: Optional[int] = None,
         detect_only: bool = False,
         apply_exclusions: bool = True,
-        replace: OCRReplaceMode = "ocr",
+        replace: OCRReplaceMode = DEFAULT_OCR_REPLACE,
         use_cache: bool = True,
         # VLM params:
         model: Optional[str] = None,
@@ -1101,7 +1105,7 @@ class OCRService:
         preserve_markup: bool = False,
         **kwargs,
     ):
-        replace_mode = normalize_ocr_replace_mode(replace)
+        replace_mode = normalize_ocr_replace_mode(replace, detect_only=detect_only)
         if detect_only and replace_mode != "ocr":
             raise ValueError(
                 "detect_only=True refreshes detection artifacts and cannot use "
@@ -1376,7 +1380,7 @@ class OCRService:
         *,
         ocr_function: Callable[[Any], Optional[str]],
         source_label: str = "custom-ocr",
-        replace: OCRReplaceMode = "ocr",
+        replace: OCRReplaceMode = "all",
         confidence: Optional[float] = None,
         add_to_page: bool = True,
     ):

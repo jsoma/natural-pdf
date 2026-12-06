@@ -36,6 +36,7 @@ from natural_pdf.ocr import (
     resolve_ocr_languages,
     resolve_ocr_min_confidence,
 )
+from natural_pdf.ocr.replacement import DEFAULT_OCR_REPLACE
 from natural_pdf.services.base import resolve_service
 from natural_pdf.tables.result import TableResult
 
@@ -912,7 +913,7 @@ class GuideCells(_GuideRegionView):
         resolution: Optional[int] = None,
         detect_only: bool = False,
         apply_exclusions: bool = True,
-        replace: Literal["ocr", "all", "none"] = "ocr",
+        replace: Literal["ocr", "all", "none"] = DEFAULT_OCR_REPLACE,
         use_cache: bool = True,
         model: Optional[str] = None,
         client: Optional[Any] = None,
@@ -926,7 +927,12 @@ class GuideCells(_GuideRegionView):
         confidence: Optional[float] = None,
         planning_options: Optional[GuideOCRPlanningOptions] = None,
     ) -> GuideOCRPlan:
-        """Snapshot an exact cells OCR plan without running OCR."""
+        """Snapshot an exact cells OCR plan without running OCR.
+
+        ``replace="all"`` (default) replaces native and OCR text in scope.
+        ``replace="ocr"`` keeps native text and replaces previous OCR.
+        ``replace="none"`` appends results.
+        """
 
         if planning_options is not None and not isinstance(
             planning_options, GuideOCRPlanningOptions

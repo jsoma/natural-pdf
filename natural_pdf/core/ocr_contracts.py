@@ -11,7 +11,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable, Literal, Optional, Tuple, TypeAlias, Union
 
-from natural_pdf.ocr.replacement import OCRReplaceMode, normalize_ocr_replace_mode
+from natural_pdf.ocr.replacement import (
+    DEFAULT_OCR_REPLACE,
+    OCRReplaceMode,
+    normalize_ocr_replace_mode,
+)
 
 CustomOCRCallable: TypeAlias = Callable[[Any], Optional[str]]
 OCRLayoutMode: TypeAlias = Optional[Union[bool, str]]
@@ -28,7 +32,7 @@ class OCRRecognitionRequest:
     device: Optional[str] = None
     resolution: Optional[int] = None
     apply_exclusions: bool = True
-    replace: OCRReplaceMode = "ocr"
+    replace: OCRReplaceMode = "all"
     use_cache: bool = True
     model: Optional[str] = None
     client: Optional[Any] = None
@@ -117,7 +121,7 @@ class OCRFunctionRequest:
     function: CustomOCRCallable
     source_label: str = "custom-ocr"
     confidence: Optional[float] = None
-    replace: OCRReplaceMode = "ocr"
+    replace: OCRReplaceMode = "all"
     mode: Literal["function"] = "function"
 
 
@@ -180,7 +184,7 @@ def normalize_ocr_request(
     resolution: Optional[int] = None,
     detect_only: bool = False,
     apply_exclusions: bool = True,
-    replace: OCRReplaceMode = "ocr",
+    replace: OCRReplaceMode = DEFAULT_OCR_REPLACE,
     use_cache: bool = True,
     model: Optional[str] = None,
     client: Optional[Any] = None,
@@ -195,7 +199,7 @@ def normalize_ocr_request(
 ) -> OCRRequest:
     """Normalize one public OCR call into a strict discriminated request."""
 
-    replace_mode = normalize_ocr_replace_mode(replace)
+    replace_mode = normalize_ocr_replace_mode(replace, detect_only=detect_only)
     if not isinstance(detect_only, bool):
         raise TypeError("detect_only must be a bool")
     if not isinstance(apply_exclusions, bool):

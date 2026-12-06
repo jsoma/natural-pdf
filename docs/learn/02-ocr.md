@@ -42,6 +42,9 @@ One element on the whole page — an image. There are no words, no lines, no rec
 import logging
 logging.getLogger("RapidOCR").addFilter(lambda r: r.levelno >= logging.WARNING)
 
+# replace="all" (default) replaces native and OCR text within the target.
+# replace="ocr" keeps native text and replaces previous OCR.
+# replace="none" appends the new OCR alongside existing text.
 page.apply_ocr()
 len(page.find_all('text'))
 ```
@@ -112,11 +115,11 @@ comparison.apply(engine="doctr")   # persist the winner's elements to the page
 2     doctr             23         20          2             1        0           0.974
 ```
 
-`comparison.heatmap()` shades regions by how much the engines disagree, `comparison.diff()` shows character-level diffs against the consensus, and `comparison.loupe()` zooms into each disputed crop. When one engine wins, `comparison.apply(engine=...)` replaces the page's OCR elements with that run's output.
+`comparison.heatmap()` shades regions by how much the engines disagree, `comparison.diff()` shows character-level diffs against the consensus, and `comparison.loupe()` zooms into each disputed crop. When one engine wins, `comparison.apply(engine=...)` replaces the page's native and OCR text with that run's output.
 
 ## Fix one region, not the whole page
 
-"Chicago, II.." is one line. Re-running the whole page at higher resolution for one line is wasteful — OCR is scoped, so run it on a region instead. `apply_ocr()` on a region replaces only the OCR elements inside it:
+"Chicago, II.." is one line. Re-running the whole page at higher resolution for one line is wasteful — OCR is scoped, so run it on a region instead. `apply_ocr()` on a region replaces native and OCR text inside it and leaves the surrounding page intact:
 
 ```python
 site = page.find('text:ocr("Chicago, Ill.")')

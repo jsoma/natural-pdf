@@ -38,7 +38,7 @@ def test_flow_region_apply_and_extract_ocr_delegate_to_all_regions():
         request = stub.apply_calls[0]
         assert request.engine == "easyocr"
         assert request.resolution == 150
-        assert request.replace == "ocr"  # strict default
+        assert request.replace == "all"  # strict default
 
     extracted = flow_region.extract_ocr_elements(engine="surya")
     assert len(extracted) == 2

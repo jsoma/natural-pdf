@@ -109,8 +109,9 @@ text = scan.extract_text()
 ```
 
 OCR supports recognition (default), detection refresh (`detect_only=True`),
-and custom recognition (`function=`). Replacement is strict:
-`replace="ocr"`, `"all"`, or `"none"`; booleans and the removed
+and custom recognition (`function=`). By default, `replace="all"` replaces native and OCR text inside the target.
+Use `replace="ocr"` to replace previous OCR and keep native text.
+Use `replace="none"` to append results alongside existing text. Booleans and the removed
 `ocr_function=` keyword are rejected. Detection preserves existing native and
 recognized text. `PDF.apply_ocr` also supports `pages=` and `show_progress=`;
 `PDFCollection.apply_ocr` supports `max_workers=`.

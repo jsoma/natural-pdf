@@ -9,7 +9,14 @@ OCRReplaceMode = Literal["ocr", "all", "none"]
 _VALID_REPLACE_MODES = frozenset({"ocr", "all", "none"})
 
 
-def normalize_ocr_replace_mode(value: object) -> OCRReplaceMode:
+class _DefaultReplace(str):
+    """Distinguish omitted replacement from an explicit option during detection."""
+
+
+DEFAULT_OCR_REPLACE = cast(OCRReplaceMode, _DefaultReplace("all"))
+
+
+def normalize_ocr_replace_mode(value: object, *, detect_only: bool = False) -> OCRReplaceMode:
     """Validate and normalize an OCR replacement mode.
 
     ``"ocr"`` replaces prior OCR artifacts in the target geometry, ``"all"``
@@ -17,6 +24,9 @@ def normalize_ocr_replace_mode(value: object) -> OCRReplaceMode:
     removing existing text. Boolean values are intentionally rejected: their
     historical meaning was both destructive and inconsistent across OCR hosts.
     """
+
+    if detect_only and value is DEFAULT_OCR_REPLACE:
+        return "ocr"
 
     if isinstance(value, bool) or not isinstance(value, str):
         raise TypeError(

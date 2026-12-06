@@ -123,7 +123,7 @@ class TestOCRServiceSinglePassValidationAndConversion:
         )
 
         try:
-            # 1. Fresh OCR with default replace="ocr" and disk cache enabled
+            # 1. Fresh OCR with explicit replace="ocr" and disk cache enabled
             page.apply_ocr(engine="rapidocr", replace="ocr", use_cache=True)
             assert validate_calls == 1
             assert convert_calls == 1

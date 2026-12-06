@@ -20,7 +20,7 @@ from natural_pdf.core.ocr_contracts import (
     normalize_ocr_request,
 )
 from natural_pdf.core.ocr_execution import ocr_execution_session
-from natural_pdf.ocr.replacement import OCRReplaceMode
+from natural_pdf.ocr.replacement import DEFAULT_OCR_REPLACE, OCRReplaceMode
 from natural_pdf.services.base import resolve_service
 
 
@@ -39,7 +39,7 @@ class OCRScopeMixin(ABC):
         resolution: Optional[int] = None,
         detect_only: Literal[False] = False,
         apply_exclusions: bool = True,
-        replace: OCRReplaceMode = "ocr",
+        replace: OCRReplaceMode = "all",
         use_cache: bool = True,
         model: Optional[str] = None,
         client: Optional[Any] = None,
@@ -91,7 +91,7 @@ class OCRScopeMixin(ABC):
         resolution: None = None,
         detect_only: Literal[False] = False,
         apply_exclusions: Literal[True] = True,
-        replace: OCRReplaceMode = "ocr",
+        replace: OCRReplaceMode = "all",
         use_cache: Literal[True] = True,
         model: None = None,
         client: None = None,
@@ -116,7 +116,7 @@ class OCRScopeMixin(ABC):
         resolution: Optional[int] = None,
         detect_only: bool = False,
         apply_exclusions: bool = True,
-        replace: OCRReplaceMode = "ocr",
+        replace: OCRReplaceMode = DEFAULT_OCR_REPLACE,
         use_cache: bool = True,
         model: Optional[str] = None,
         client: Optional[Any] = None,
@@ -151,8 +151,9 @@ class OCRScopeMixin(ABC):
             detect_only: Refresh detection-only spatial artifacts instead of
                 recognizing text. Detection preserves existing text.
             apply_exclusions: Mask configured exclusions in pixels sent to OCR.
-            replace: Recognition/function replacement policy: ``"ocr"``,
-                ``"all"``, or ``"none"``. Detection has its own refresh policy.
+            replace: ``"all"`` (default) replaces native and OCR text in scope.
+                ``"ocr"`` replaces prior OCR and keeps native text.
+                ``"none"`` appends results. Detection preserves text.
             use_cache: Allow the persistent OCR result cache when its identity
                 can be proven safe.
             model: VLM model name.
@@ -269,7 +270,7 @@ class PDFOCRMixin(ABC):
         resolution: Optional[int] = None,
         detect_only: Literal[False] = False,
         apply_exclusions: bool = True,
-        replace: OCRReplaceMode = "ocr",
+        replace: OCRReplaceMode = "all",
         use_cache: bool = True,
         model: Optional[str] = None,
         client: Optional[Any] = None,
@@ -325,7 +326,7 @@ class PDFOCRMixin(ABC):
         resolution: None = None,
         detect_only: Literal[False] = False,
         apply_exclusions: Literal[True] = True,
-        replace: OCRReplaceMode = "ocr",
+        replace: OCRReplaceMode = "all",
         use_cache: Literal[True] = True,
         model: None = None,
         client: None = None,
@@ -352,7 +353,7 @@ class PDFOCRMixin(ABC):
         resolution: Optional[int] = None,
         detect_only: bool = False,
         apply_exclusions: bool = True,
-        replace: OCRReplaceMode = "ocr",
+        replace: OCRReplaceMode = DEFAULT_OCR_REPLACE,
         use_cache: bool = True,
         model: Optional[str] = None,
         client: Optional[Any] = None,
@@ -389,8 +390,9 @@ class PDFOCRMixin(ABC):
             detect_only: Refresh detection-only spatial artifacts instead of
                 recognizing text. Detection preserves existing text.
             apply_exclusions: Mask configured exclusions in pixels sent to OCR.
-            replace: Recognition/function replacement policy: ``"ocr"``,
-                ``"all"``, or ``"none"``. Detection has its own refresh policy.
+            replace: ``"all"`` (default) replaces native and OCR text in scope.
+                ``"ocr"`` replaces prior OCR and keeps native text.
+                ``"none"`` appends results. Detection preserves text.
             use_cache: Allow the persistent OCR result cache when its identity
                 can be proven safe.
             model: VLM model name.
@@ -472,7 +474,7 @@ class PDFCollectionOCRMixin(ABC):
         resolution: Optional[int] = None,
         detect_only: Literal[False] = False,
         apply_exclusions: bool = True,
-        replace: OCRReplaceMode = "ocr",
+        replace: OCRReplaceMode = "all",
         use_cache: bool = True,
         model: Optional[str] = None,
         client: Optional[Any] = None,
@@ -530,7 +532,7 @@ class PDFCollectionOCRMixin(ABC):
         resolution: None = None,
         detect_only: Literal[False] = False,
         apply_exclusions: Literal[True] = True,
-        replace: OCRReplaceMode = "ocr",
+        replace: OCRReplaceMode = "all",
         use_cache: Literal[True] = True,
         model: None = None,
         client: None = None,
@@ -558,7 +560,7 @@ class PDFCollectionOCRMixin(ABC):
         resolution: Optional[int] = None,
         detect_only: bool = False,
         apply_exclusions: bool = True,
-        replace: OCRReplaceMode = "ocr",
+        replace: OCRReplaceMode = DEFAULT_OCR_REPLACE,
         use_cache: bool = True,
         model: Optional[str] = None,
         client: Optional[Any] = None,
@@ -596,8 +598,9 @@ class PDFCollectionOCRMixin(ABC):
             detect_only: Refresh detection-only spatial artifacts instead of
                 recognizing text. Detection preserves existing text.
             apply_exclusions: Mask configured exclusions in pixels sent to OCR.
-            replace: Recognition/function replacement policy: ``"ocr"``,
-                ``"all"``, or ``"none"``. Detection has its own refresh policy.
+            replace: ``"all"`` (default) replaces native and OCR text in scope.
+                ``"ocr"`` replaces prior OCR and keeps native text.
+                ``"none"`` appends results. Detection preserves text.
             use_cache: Allow the persistent OCR result cache when its identity
                 can be proven safe.
             model: VLM model name.

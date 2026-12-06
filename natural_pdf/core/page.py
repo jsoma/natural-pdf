@@ -1009,11 +1009,16 @@ class Page(
         *,
         ocr_function,
         source_label: str = "custom-ocr",
-        replace: OCRReplaceMode = "ocr",
+        replace: OCRReplaceMode = "all",
         confidence: Optional[float] = None,
         add_to_page: bool = True,
     ) -> "Page":
-        """Apply a custom OCR function via the shared OCR service."""
+        """Apply a custom OCR function via the shared OCR service.
+
+        ``replace="all"`` (default) replaces native and OCR text in scope.
+        ``replace="ocr"`` keeps native text and replaces previous OCR.
+        ``replace="none"`` appends results.
+        """
 
         replace_mode = normalize_ocr_replace_mode(replace)
         self._require_live_pdf("apply custom OCR")

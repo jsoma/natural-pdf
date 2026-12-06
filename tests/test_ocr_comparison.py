@@ -517,7 +517,7 @@ class TestOcrComparison:
         comparison.apply("easyocr")
 
         comparison.page.services.ocr._remove_for_replace.assert_called_once_with(
-            comparison.page, "ocr", None
+            comparison.page, "all", None
         )
         comparison.page.services.ocr.remove_ocr_elements.assert_not_called()
         comparison.page.services.ocr.clear_text_layer.assert_not_called()

@@ -1955,10 +1955,16 @@ class Region(
         self,
         ocr_function: CustomOCRCallable,
         source_label: str = "custom-ocr",
-        replace: OCRReplaceMode = "ocr",
+        replace: OCRReplaceMode = "all",
         confidence: Optional[float] = None,
         add_to_page: bool = True,
     ) -> "Region":
+        """Apply custom recognition within this region.
+
+        ``replace="all"`` (default) replaces native and OCR text in scope.
+        ``replace="ocr"`` keeps native text and replaces previous OCR.
+        ``replace="none"`` appends results.
+        """
         replace_mode = normalize_ocr_replace_mode(replace)
         service = resolve_service(self, "ocr")
         service.apply_custom_ocr(

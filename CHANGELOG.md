@@ -4,6 +4,9 @@
 
 ### Breaking changes
 
+- In 0.8, OCR replaces native and previously recognized text within the target by
+  default. Pass `replace="ocr"` to keep native text or `replace="none"` to append.
+
 - `font_attrs` now controls decoration word boundaries as well as font and
   style boundaries, defaulting to
   `["fontname", "size", "bold", "italic", "strike", "underline", "highlight"]`.

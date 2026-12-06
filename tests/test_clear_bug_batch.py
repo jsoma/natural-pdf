@@ -138,7 +138,7 @@ def test_pdf_apply_ocr_forwards_supported_page_controls(monkeypatch):
     assert request.device == "cpu"
     assert request.resolution == 72
     assert request.apply_exclusions is True
-    assert request.replace == "ocr"
+    assert request.replace == "all"
     assert request.model == "model"
     assert request.client is client
     assert request.instructions == "instructions"
