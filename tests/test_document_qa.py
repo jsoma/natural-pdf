@@ -81,6 +81,7 @@ def test_pdf_ask_with_client(practice_pdf):
     result = practice_pdf.ask(
         "Provide a short summary.",
         client=client,
+        model="dummy-model",
         using="text",
         pages=0,
     )
