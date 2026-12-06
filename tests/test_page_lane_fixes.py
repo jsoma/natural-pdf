@@ -125,3 +125,71 @@ def test_pdf_level_exclusion_replaced_in_place_inside_one_extract(practice_page)
     assert "Durham" not in text
     assert "February" not in text
     assert "Violation" in text
+
+
+def test_lazy_load_and_add_region_on_unloaded_page_do_not_deadlock():
+    """``page.words`` and ``add_element(region)`` race on an unloaded page.
+
+    Thread A starts the deferred load and pauses just before taking the
+    element-store transaction; thread B then takes that transaction in
+    ``add_element`` and needs the load itself. Both must finish.
+    """
+
+    import contextlib
+    import threading
+
+    pdf = npdf.PDF(str(PRACTICE))
+    try:
+        page = pdf.pages[0]
+        store = page._element_mgr._store
+        real_transaction = store.transaction
+        a_waiting = threading.Event()
+        b_holds_store = threading.Event()
+        first_call = {"A": True, "B": True}
+
+        @contextlib.contextmanager
+        def paced_transaction():
+            name = threading.current_thread().name
+            if name == "A" and first_call["A"]:
+                first_call["A"] = False
+                a_waiting.set()
+                b_holds_store.wait(timeout=5)
+                with real_transaction():
+                    yield
+                return
+            if name == "B" and first_call["B"]:
+                first_call["B"] = False
+                with real_transaction():
+                    b_holds_store.set()
+                    yield
+                return
+            with real_transaction():
+                yield
+
+        store.transaction = paced_transaction
+        region = page.region(top=0, bottom=50)
+        results = {}
+
+        def read_words():
+            results["words"] = len(page.words)
+
+        def add_region():
+            a_waiting.wait(timeout=5)
+            results["added"] = page.add_element(region, "regions")
+
+        threads = [
+            threading.Thread(target=read_words, name="A", daemon=True),
+            threading.Thread(target=add_region, name="B", daemon=True),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=5)
+        assert not any(thread.is_alive() for thread in threads), "threads deadlocked"
+        assert results["words"] > 0
+        assert results["added"] is True
+        assert any(r is region for r in page.get_elements_by_type("regions"))
+    finally:
+        # A deadlocked daemon thread must not hold up close().
+        if not any(t.is_alive() for t in threading.enumerate() if t.name in ("A", "B")):
+            pdf.close()

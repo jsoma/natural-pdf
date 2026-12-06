@@ -550,43 +550,53 @@ class Page(
         # elements can be discarded unintentionally.
         return None
 
+    def _parent_pdf_closed(self) -> bool:
+        parent_attrs = getattr(getattr(self, "_parent", None), "__dict__", {})
+        return bool(parent_attrs.get("_closed", False)) or (
+            "_pdf" in parent_attrs and parent_attrs["_pdf"] is None
+        )
+
     @contextlib.contextmanager
     def _live_element_load(self):
         """Guard a deferred element load against a closed parent PDF.
 
-        Uses the parent's page-materialization lock and close reservation, the
-        same boundary page creation uses, so close() waits for an active load
-        and a load after close() fails with a clear error.
+        Takes the parent's close reservation (``begin_creation``), which only
+        increments a counter under a briefly held condition: no lock is held
+        while the page is parsed. ``close()`` waits for the reservation to be
+        released, and a load after ``close()`` raises ``ClosedPDFError``.
         """
 
-        parent = getattr(self, "_parent", None)
-        parent_attrs = getattr(parent, "__dict__", {})
         message = (
             f"Cannot read page {self.number}: its text and elements were never "
             "loaded before the parent PDF was closed. Access the page's text or "
             "elements before calling close(), or keep the PDF open."
         )
-        state = parent_attrs.get("_page_materialization_state")
-        if not all(
-            callable(getattr(state, name, None))
-            for name in ("lock_for", "begin_creation", "abort_creation")
-        ):
-            if bool(parent_attrs.get("_closed", False)) or (
-                "_pdf" in parent_attrs and parent_attrs["_pdf"] is None
-            ):
-                raise ClosedPDFError(message)
-            yield
-            return
-
-        with state.lock_for(self._index):
+        parent = getattr(self, "_parent", None)
+        state = getattr(parent, "__dict__", {}).get("_page_materialization_state")
+        reserve = getattr(state, "begin_creation", None)
+        release = getattr(state, "abort_creation", None)
+        reserved = False
+        if callable(reserve) and callable(release):
             try:
-                state.begin_creation(parent)
+                reserve(parent)
             except RuntimeError:
                 raise ClosedPDFError(message) from None
-            try:
-                yield
-            finally:
-                state.abort_creation()
+            reserved = True
+        elif self._parent_pdf_closed():
+            raise ClosedPDFError(message)
+        try:
+            yield
+        except ClosedPDFError:
+            raise
+        except Exception as exc:
+            # Fallback for a parse that fails because the PDF was closed
+            # underneath it (for example pdfminer's closed-stream error).
+            if self._parent_pdf_closed():
+                raise ClosedPDFError(message) from exc
+            raise
+        finally:
+            if reserved:
+                release()
 
     def _require_live_pdf(self, operation: str) -> None:
         parent = getattr(self, "_parent", None)

@@ -402,8 +402,9 @@ class ElementManager:
         if self._store.is_populated():
             return
         # The host guards reads of the underlying PDF: it rejects a closed
-        # parent and serializes with page creation and close(). Look it up on
-        # the class so stand-in pages keep the unguarded path.
+        # parent and makes close() wait for an active parse, without holding
+        # a lock. Look it up on the class so stand-in pages keep the
+        # unguarded path.
         guard = getattr(type(self._page), "_live_element_load", None)
         context = guard(self._page) if callable(guard) else contextlib.nullcontext()
         with context:
