@@ -3,9 +3,14 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterable, List, Optional, Protocol, Tuple, cast
 
-from natural_pdf.core.ocr_converter import validate_classic_ocr_results, validate_ocr_image_size
+from natural_pdf.core.ocr_converter import (
+    OCRConverter,
+    validate_classic_ocr_results,
+    validate_ocr_image_size,
+)
 from natural_pdf.core.ocr_execution import protected_ocr_artifact_ids, register_ocr_artifacts
 from natural_pdf.core.page_frame import PageFrame
 from natural_pdf.exceptions import OCRError
@@ -19,6 +24,26 @@ from natural_pdf.ocr.replacement import OCRReplaceMode, normalize_ocr_replace_mo
 from natural_pdf.ocr.unified_dispatch import get_registry, run_ocr
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class _StagedOCRPayload:
+    """Validated and pre-converted OCR payload ready for cache/replace/attach."""
+
+    engine_type: str
+    image_width: float
+    image_height: float
+    scale_x: float
+    scale_y: float
+    offset_x: float
+    offset_y: float
+    results: List[Mapping[str, Any]]
+    vlm_scaled_results: Optional[List[Mapping[str, Any]]] = None
+    has_table_results: bool = False
+    converted_elements: Optional[Tuple[List[Any], List[Any]]] = None
+    can_replace: bool = False
+    can_refresh_detection: bool = False
+    should_cache: bool = False
 
 
 class _OCRElementManager(Protocol):
@@ -528,6 +553,263 @@ class OCRService:
             and self._is_detection_element(element),
         )
 
+    @staticmethod
+    def _can_stage_attach(mgr: Any) -> bool:
+        return (
+            getattr(mgr, "_ocr_converter", None) is not None
+            and callable(getattr(mgr, "_attach_ocr_elements", None))
+            and "create_text_elements_from_ocr" not in getattr(mgr, "__dict__", {})
+        )
+
+    @staticmethod
+    def _convert_with_converter(
+        converter: Any,
+        results: List[Mapping[str, Any]],
+        *,
+        scale_x: float,
+        scale_y: float,
+        offset_x: float,
+        offset_y: float,
+        engine_name: Optional[str],
+        prevalidated: bool = False,
+    ) -> Tuple[List[Any], List[Any]]:
+        if prevalidated and isinstance(converter, OCRConverter):
+            return converter.convert(
+                results,
+                scale_x=scale_x,
+                scale_y=scale_y,
+                offset_x=offset_x,
+                offset_y=offset_y,
+                engine_name=engine_name,
+                _prevalidated=True,
+            )
+        return converter.convert(
+            results,
+            scale_x=scale_x,
+            scale_y=scale_y,
+            offset_x=offset_x,
+            offset_y=offset_y,
+            engine_name=engine_name,
+        )
+
+    def _stage_ocr_payload(
+        self,
+        host: Any,
+        ocr_payload: Any,
+        engine_name: str,
+        min_confidence: Optional[float],
+        offset_x: float,
+        offset_y: float,
+        crop_bbox: Optional[Tuple[float, float, float, float]] = None,
+        *,
+        detect_only: bool = False,
+        destructive: bool = False,
+        strict: bool = True,
+    ) -> Optional[_StagedOCRPayload]:
+        """Validate and convert an OCR payload once for preflight, caching, and apply."""
+        try:
+            image_width, image_height = self._normalize_payload_image_size(ocr_payload)
+        except (AttributeError, OCRError):
+            if strict:
+                raise
+            return None
+
+        width, height = self._target_dimensions(host, crop_bbox)
+        scale_x = width / image_width if width else 1.0
+        scale_y = height / image_height if height else 1.0
+        engine_type = getattr(ocr_payload, "engine_type", None) or "classic"
+
+        vlm_scaled_results: Optional[List[Mapping[str, Any]]] = None
+        has_table_results = False
+
+        if engine_type != "vlm":
+            try:
+                validated_results = self._normalize_classic_payload_results(
+                    ocr_payload,
+                    detection_only=detect_only,
+                )
+            except (AttributeError, OCRError):
+                if strict:
+                    raise
+                return None
+
+            results_to_convert = (
+                self._as_detection_results(validated_results)
+                if detect_only and validated_results
+                else validated_results
+            )
+            staged_scale_x, staged_scale_y = scale_x, scale_y
+            staged_offset_x, staged_offset_y = offset_x, offset_y
+        else:
+            try:
+                scaled = self._scale_vlm_payload_results(
+                    ocr_payload,
+                    image_width=image_width,
+                    image_height=image_height,
+                    target_width=width,
+                    target_height=height,
+                    offset_x=offset_x,
+                    offset_y=offset_y,
+                    min_confidence=min_confidence,
+                    detection_only=detect_only,
+                )
+            except (AttributeError, OCRError):
+                if strict:
+                    raise
+                return None
+
+            vlm_scaled_results = scaled
+            staged_scale_x = staged_scale_y = 1.0
+            staged_offset_x = staged_offset_y = 0.0
+
+            if detect_only:
+                results_to_convert = self._as_detection_results(scaled) if scaled else []
+            else:
+                results_to_convert = [
+                    result
+                    for result in scaled
+                    if str(result.get("source_category", "")).lower() != "table"
+                ]
+                has_table_results = any(
+                    str(result.get("source_category", "")).lower() == "table"
+                    and bool(result.get("text"))
+                    for result in scaled
+                )
+
+        if not results_to_convert:
+            can_replace = has_table_results
+            can_refresh_detection = bool(detect_only)
+            should_cache = (
+                True
+                if engine_type != "vlm"
+                else (bool(getattr(ocr_payload, "results", None)) and can_replace)
+            )
+            return _StagedOCRPayload(
+                engine_type=engine_type,
+                image_width=image_width,
+                image_height=image_height,
+                scale_x=staged_scale_x,
+                scale_y=staged_scale_y,
+                offset_x=staged_offset_x,
+                offset_y=staged_offset_y,
+                results=results_to_convert,
+                vlm_scaled_results=vlm_scaled_results,
+                has_table_results=has_table_results,
+                converted_elements=([], []),
+                can_replace=can_replace,
+                can_refresh_detection=can_refresh_detection,
+                should_cache=should_cache,
+            )
+
+        get_mgr = getattr(host, "_ocr_element_manager", None)
+        mgr = get_mgr() if callable(get_mgr) else None
+        converter = getattr(mgr, "_ocr_converter", None) if mgr is not None else None
+        can_attach = self._can_stage_attach(mgr) if mgr is not None else False
+
+        converted_elements: Optional[Tuple[List[Any], List[Any]]] = None
+        if converter is None:
+            can_replace = True
+            if detect_only:
+                page_target = getattr(host, "page", host)
+                try:
+                    temp_converter = OCRConverter(page_target)
+                    staged_words, _ = self._convert_with_converter(
+                        temp_converter,
+                        results_to_convert,
+                        scale_x=staged_scale_x,
+                        scale_y=staged_scale_y,
+                        offset_x=staged_offset_x,
+                        offset_y=staged_offset_y,
+                        engine_name=engine_name,
+                        prevalidated=True,
+                    )
+                    can_refresh_detection = bool(staged_words)
+                except Exception:
+                    logger.debug("Failed to validate detection payload.", exc_info=True)
+                    can_refresh_detection = False
+            else:
+                can_refresh_detection = False
+        else:
+            try:
+                staged_words, staged_chars = self._convert_with_converter(
+                    converter,
+                    results_to_convert,
+                    scale_x=staged_scale_x,
+                    scale_y=staged_scale_y,
+                    offset_x=staged_offset_x,
+                    offset_y=staged_offset_y,
+                    engine_name=engine_name,
+                    prevalidated=True,
+                )
+            except Exception:
+                if detect_only:
+                    logger.debug("Failed to validate detection payload.", exc_info=True)
+                    can_refresh_detection = False
+                    can_replace = False
+                elif destructive or not strict:
+                    logger.debug("Failed to validate OCR payload before replacement.", exc_info=True)
+                    can_refresh_detection = False
+                    can_replace = False
+                else:
+                    raise
+            else:
+                if can_attach:
+                    converted_elements = (staged_words, staged_chars)
+                can_refresh_detection = bool(staged_words) if detect_only else False
+                can_replace = bool(staged_words or staged_chars)
+
+        if engine_type == "vlm":
+            if detect_only:
+                all_have_text = all(
+                    isinstance(item.get("text"), str) and bool(item["text"].strip())
+                    for item in (vlm_scaled_results or ())
+                )
+                should_cache = (
+                    bool(getattr(ocr_payload, "results", None))
+                    and can_refresh_detection
+                    and all_have_text
+                )
+            else:
+                should_cache = bool(getattr(ocr_payload, "results", None)) and can_replace
+        else:
+            should_cache = True
+
+        return _StagedOCRPayload(
+            engine_type=engine_type,
+            image_width=image_width,
+            image_height=image_height,
+            scale_x=staged_scale_x,
+            scale_y=staged_scale_y,
+            offset_x=staged_offset_x,
+            offset_y=staged_offset_y,
+            results=results_to_convert,
+            vlm_scaled_results=vlm_scaled_results,
+            has_table_results=has_table_results,
+            converted_elements=converted_elements,
+            can_replace=can_replace,
+            can_refresh_detection=can_refresh_detection,
+            should_cache=should_cache,
+        )
+
+    def _attach_staged_elements(
+        self,
+        host: Any,
+        staged: _StagedOCRPayload,
+        engine_name: Optional[str],
+    ) -> List[Any]:
+        mgr = host._ocr_element_manager()
+        if staged.converted_elements is not None and self._can_stage_attach(mgr):
+            word_elements, char_elements = staged.converted_elements
+            return mgr._attach_ocr_elements(word_elements, char_elements)
+        return mgr.create_text_elements_from_ocr(
+            staged.results,
+            scale_x=staged.scale_x,
+            scale_y=staged.scale_y,
+            offset_x=staged.offset_x,
+            offset_y=staged.offset_y,
+            engine_name=engine_name,
+        )
+
     def _process_ocr_payload(
         self,
         host,
@@ -538,12 +820,52 @@ class OCRService:
         offset_y,
         crop_bbox=None,
         detect_only: bool = False,
+        *,
+        _staged: Optional[_StagedOCRPayload] = None,
     ):
         """Scale OCR results and create text elements.
 
         Returns the created element list. Invalid payloads raise :class:`OCRError`.
         Used by both cache-hit and fresh-OCR paths to avoid duplication.
         """
+        if _staged is not None:
+            if _staged.engine_type == "vlm":
+                if detect_only:
+                    created = self._attach_staged_elements(host, _staged, engine_name)
+                    self._mark_detection_elements(created)
+                    return created
+
+                from natural_pdf.ocr.vlm_ocr import create_table_regions_from_ocr
+
+                page_obj = getattr(host, "page", host)
+                _ignored_text_results, table_regions = create_table_regions_from_ocr(
+                    page_obj,
+                    _staged.vlm_scaled_results or [],
+                    source_label=engine_name,
+                )
+                if table_regions:
+                    for region in table_regions:
+                        metadata = getattr(region, "metadata", None)
+                        if isinstance(metadata, dict):
+                            metadata["_natural_pdf_ocr_generated"] = True
+                            metadata["ocr_engine"] = engine_name
+                        region._natural_pdf_ocr_generated = True
+                    register_ocr_artifacts(*table_regions)
+
+                try:
+                    return self._attach_staged_elements(host, _staged, engine_name)
+                except Exception:
+                    remover = getattr(page_obj, "remove_regions", None)
+                    if callable(remover) and table_regions:
+                        table_ids = {id(region) for region in table_regions}
+                        remover(predicate=lambda region: id(region) in table_ids)
+                    raise
+
+            created = self._attach_staged_elements(host, _staged, engine_name)
+            if detect_only:
+                self._mark_detection_elements(created)
+            return created
+
         image_width, image_height = self._normalize_payload_image_size(ocr_payload)
 
         width, height = self._target_dimensions(host, crop_bbox)
@@ -795,6 +1117,8 @@ class OCRService:
         offset_x,
         offset_y,
         crop_bbox=None,
+        *,
+        _prevalidated: bool = False,
     ):
         """Convert an OCR payload to detached text elements without registration."""
         image_width, image_height = self._normalize_payload_image_size(ocr_payload)
@@ -803,6 +1127,7 @@ class OCRService:
         scale_x = width / image_width if width else 1.0
         scale_y = height / image_height if height else 1.0
         results = ocr_payload.results
+        already_validated = _prevalidated
 
         if ocr_payload.engine_type == "vlm":
             results = self._scale_vlm_payload_results(
@@ -816,6 +1141,7 @@ class OCRService:
                 min_confidence=min_confidence,
                 detection_only=False,
             )
+            already_validated = True
             # Table payloads are represented as registered Regions only in the
             # mutating apply path. Extraction must not leak selector-visible
             # artifacts into the page.
@@ -830,17 +1156,17 @@ class OCRService:
         manager = host._ocr_element_manager()
         converter = getattr(manager, "_ocr_converter", None)
         if converter is None:
-            from natural_pdf.core.ocr_converter import OCRConverter
-
             converter = OCRConverter(getattr(host, "page", host))
 
-        words, _chars = converter.convert(
+        words, _chars = self._convert_with_converter(
+            converter,
             results,
             scale_x=scale_x,
             scale_y=scale_y,
             offset_x=offset_x,
             offset_y=offset_y,
             engine_name=engine_name,
+            prevalidated=already_validated,
         )
         return list(words)
 
@@ -854,99 +1180,19 @@ class OCRService:
         offset_y,
         crop_bbox=None,
     ) -> bool:
-        validated_classic_results = None
-        if getattr(ocr_payload, "engine_type", None) != "vlm":
-            try:
-                validated_classic_results = self._normalize_classic_payload_results(
-                    ocr_payload,
-                    detection_only=False,
-                )
-            except (AttributeError, OCRError):
-                return False
-
-        try:
-            image_width, image_height = self._normalize_payload_image_size(ocr_payload)
-        except (AttributeError, OCRError):
-            return False
-
-        width, height = self._target_dimensions(host, crop_bbox)
-        scale_x = width / image_width if width else 1.0
-        scale_y = height / image_height if height else 1.0
-
-        staged_results = (
-            validated_classic_results
-            if validated_classic_results is not None
-            else ocr_payload.results
+        staged = self._stage_ocr_payload(
+            host,
+            ocr_payload,
+            engine_name,
+            min_confidence,
+            offset_x,
+            offset_y,
+            crop_bbox,
+            detect_only=False,
+            destructive=True,
+            strict=False,
         )
-        staged_scale_x = scale_x
-        staged_scale_y = scale_y
-        staged_offset_x = offset_x
-        staged_offset_y = offset_y
-
-        if ocr_payload.engine_type == "vlm":
-            try:
-                scaled = self._scale_vlm_payload_results(
-                    ocr_payload,
-                    image_width=image_width,
-                    image_height=image_height,
-                    target_width=width,
-                    target_height=height,
-                    offset_x=offset_x,
-                    offset_y=offset_y,
-                    min_confidence=min_confidence,
-                    detection_only=False,
-                )
-            except OCRError:
-                logger.debug("Failed to scale OCR payload before replacement.", exc_info=True)
-                return False
-
-            staged_results = [
-                result
-                for result in scaled
-                if str(result.get("source_category", "")).lower() != "table"
-            ]
-            has_table_results = any(
-                str(result.get("source_category", "")).lower() == "table"
-                and bool(result.get("text"))
-                for result in scaled
-            )
-            staged_scale_x = 1.0
-            staged_scale_y = 1.0
-            staged_offset_x = 0.0
-            staged_offset_y = 0.0
-        else:
-            has_table_results = False
-
-        if not staged_results:
-            return has_table_results
-
-        try:
-            staged_results = validate_classic_ocr_results(
-                staged_results,
-                detection_only=False,
-            )
-        except OCRError:
-            return False
-
-        mgr = host._ocr_element_manager()
-        converter = getattr(mgr, "_ocr_converter", None)
-        if converter is None:
-            return True
-
-        try:
-            staged_words, staged_chars = converter.convert(
-                staged_results,
-                scale_x=staged_scale_x,
-                scale_y=staged_scale_y,
-                offset_x=staged_offset_x,
-                offset_y=staged_offset_y,
-                engine_name=engine_name,
-            )
-        except Exception:
-            logger.debug("Failed to validate OCR payload before replacement.", exc_info=True)
-            return False
-
-        return bool(staged_words or staged_chars)
+        return bool(staged is not None and staged.can_replace)
 
     def _payload_should_cache(
         self,
@@ -961,25 +1207,7 @@ class OCRService:
         detection_only: bool | None = None,
     ) -> bool:
         """Return whether an OCR payload is safe to persist in the disk cache."""
-        try:
-            self._normalize_payload_image_size(ocr_payload)
-        except (AttributeError, OCRError):
-            return False
-
-        if getattr(ocr_payload, "engine_type", None) != "vlm":
-            try:
-                self._normalize_classic_payload_results(
-                    ocr_payload,
-                    detection_only=detection_only,
-                )
-            except (AttributeError, OCRError):
-                return False
-            return True
-
-        if not getattr(ocr_payload, "results", None):
-            return False
-
-        return self._payload_can_replace_text(
+        staged = self._stage_ocr_payload(
             host,
             ocr_payload,
             engine_name,
@@ -987,7 +1215,11 @@ class OCRService:
             offset_x,
             offset_y,
             crop_bbox,
+            detect_only=bool(detection_only),
+            destructive=False,
+            strict=False,
         )
+        return bool(staged is not None and staged.should_cache)
 
     def apply_ocr(
         self,
@@ -1130,7 +1362,8 @@ class OCRService:
                 cached = cache.get(cache_key) if cache_key is not None else None
                 if cached is not None:
                     logger.info("OCR cache hit for page %d (%s)", page_index, engine_name)
-                    if not self._payload_should_cache(
+                    destructive = not detect_only and replace_mode != "none"
+                    staged_cached = self._stage_ocr_payload(
                         host,
                         cached,
                         engine_name,
@@ -1138,8 +1371,11 @@ class OCRService:
                         offset_x,
                         offset_y,
                         crop_bbox,
-                        detection_only=detect_only,
-                    ):
+                        detect_only=detect_only,
+                        destructive=destructive,
+                        strict=False,
+                    )
+                    if staged_cached is None or not staged_cached.should_cache:
                         cache.delete(cache_key)
                         logger.warning(
                             "Ignoring invalid cached OCR payload for page %d (%s); retrying OCR.",
@@ -1147,43 +1383,18 @@ class OCRService:
                             engine_name,
                         )
                         cached = None
-                    if (
-                        cached is not None
-                        and detect_only
-                        and not self._payload_can_refresh_detection(
-                            host,
-                            cached,
-                            engine_name,
-                            resolved_min_conf,
-                            offset_x,
-                            offset_y,
-                            crop_bbox,
-                        )
-                    ):
+                    elif detect_only and not staged_cached.can_refresh_detection:
                         cache.delete(cache_key)
                         logger.warning("Ignoring malformed cached detection payload; retrying OCR.")
                         cached = None
-                    destructive = not detect_only and replace_mode != "none"
-                    if (
-                        cached is not None
-                        and destructive
-                        and not self._payload_can_replace_text(
-                            host,
-                            cached,
-                            engine_name,
-                            resolved_min_conf,
-                            offset_x,
-                            offset_y,
-                            crop_bbox,
-                        )
-                    ):
+                    elif destructive and not staged_cached.can_replace:
                         cache.delete(cache_key)
                         logger.warning(
                             "Ignoring cached OCR payload that cannot safely replace text; "
                             "retrying OCR."
                         )
                         cached = None
-                    if cached is not None:
+                    if cached is not None and staged_cached is not None:
                         if destructive:
                             words, chars, tables = self._remove_for_replace(
                                 host, replace_mode, crop_bbox
@@ -1205,6 +1416,7 @@ class OCRService:
                             offset_y,
                             crop_bbox,
                             detect_only=detect_only,
+                            _staged=staged_cached,
                         )
                         if created is not None:
                             register_ocr_artifacts(*created)
@@ -1239,31 +1451,8 @@ class OCRService:
             preserve_markup=preserve_markup,
         )
 
-        image_width, image_height = self._normalize_payload_image_size(ocr_payload)
-
-        if getattr(ocr_payload, "engine_type", None) != "vlm":
-            self._normalize_classic_payload_results(
-                ocr_payload,
-                detection_only=detect_only,
-            )
-        else:
-            # Fresh provider output is a public-boundary failure when malformed.
-            # Boolean validation below is reserved for cache eviction and other
-            # non-throwing preflight decisions.
-            target_width, target_height = self._target_dimensions(host, crop_bbox)
-            self._scale_vlm_payload_results(
-                ocr_payload,
-                image_width=image_width,
-                image_height=image_height,
-                target_width=target_width,
-                target_height=target_height,
-                offset_x=offset_x,
-                offset_y=offset_y,
-                min_confidence=resolved_min_conf,
-                detection_only=detect_only,
-            )
-
-        detection_valid = not detect_only or self._payload_can_refresh_detection(
+        destructive = not detect_only and replace_mode != "none"
+        staged = self._stage_ocr_payload(
             host,
             ocr_payload,
             engine_name,
@@ -1271,8 +1460,13 @@ class OCRService:
             offset_x,
             offset_y,
             crop_bbox,
+            detect_only=detect_only,
+            destructive=destructive,
+            strict=True,
         )
-        if not detection_valid:
+        assert staged is not None
+
+        if detect_only and not staged.can_refresh_detection:
             logger.warning(
                 "Skipping detection refresh because the OCR payload contained no valid geometry."
             )
@@ -1281,30 +1475,12 @@ class OCRService:
         # Cache only valid VLM payloads; malformed/empty VLM responses should
         # not poison later retries. Classic engines may legitimately return
         # empty pages, so keep their existing cache behavior.
-        if cache_key is not None and self._payload_should_cache(
-            host,
-            ocr_payload,
-            engine_name,
-            resolved_min_conf,
-            offset_x,
-            offset_y,
-            crop_bbox,
-            detection_only=detect_only,
-        ):
+        if cache_key is not None and staged.should_cache:
             page_index = getattr(page_obj, "index", 0)
             cache.put(cache_key, ocr_payload, engine_name, page_index)
 
-        destructive = not detect_only and replace_mode != "none"
         if destructive:
-            if not self._payload_can_replace_text(
-                host,
-                ocr_payload,
-                engine_name,
-                resolved_min_conf,
-                offset_x,
-                offset_y,
-                crop_bbox,
-            ):
+            if not staged.can_replace:
                 logger.warning(
                     "Skipping replacement OCR because the OCR payload could not be validated."
                 )
@@ -1326,6 +1502,7 @@ class OCRService:
             offset_y,
             crop_bbox,
             detect_only=detect_only,
+            _staged=staged,
         )
         if created_elements is None:
             return host
@@ -1521,5 +1698,6 @@ class OCRService:
             offset_x,
             offset_y,
             crop_bbox,
+            _prevalidated=(getattr(ocr_payload, "engine_type", None) != "vlm"),
         )
         return created or []

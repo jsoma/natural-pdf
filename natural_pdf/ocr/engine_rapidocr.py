@@ -7,6 +7,7 @@ PaddlePaddle.
 
 import importlib.util
 import logging
+import os
 from typing import Any, Dict, List, Optional, Union
 
 from PIL import Image
@@ -290,6 +291,53 @@ class RapidOCREngine(OCREngine):
             f"recognition model for language {lang_desc}.{hint}"
         )
 
+    @staticmethod
+    def _default_onnxruntime_params(options: Optional[BaseOCROptions]) -> Dict[str, Any]:
+        """Build default ONNX Runtime CPU session parameters, honoring explicit overrides."""
+        default_intra = min(4, max(1, (os.cpu_count() or 2) // 2))
+        ort_params: Dict[str, Any] = {
+            "EngineConfig.onnxruntime.enable_cpu_mem_arena": True,
+            "EngineConfig.onnxruntime.intra_op_num_threads": default_intra,
+            "EngineConfig.onnxruntime.inter_op_num_threads": 1,
+        }
+        if options is None:
+            return ort_params
+
+        short_to_full = {
+            "enable_cpu_mem_arena": "EngineConfig.onnxruntime.enable_cpu_mem_arena",
+            "intra_op_num_threads": "EngineConfig.onnxruntime.intra_op_num_threads",
+            "inter_op_num_threads": "EngineConfig.onnxruntime.inter_op_num_threads",
+        }
+
+        for short_key, full_key in short_to_full.items():
+            value = getattr(options, short_key, None)
+            if value is not None:
+                ort_params[full_key] = value
+
+        extra_args = getattr(options, "extra_args", None)
+        if isinstance(extra_args, dict):
+            nested_params = extra_args.get("params")
+            if isinstance(nested_params, dict):
+                for key, value in nested_params.items():
+                    if (
+                        isinstance(key, str)
+                        and key.startswith("EngineConfig.onnxruntime.")
+                        and value is not None
+                    ):
+                        ort_params[key] = value
+            for short_key, full_key in short_to_full.items():
+                if short_key in extra_args and extra_args[short_key] is not None:
+                    ort_params[full_key] = extra_args[short_key]
+            for key, value in extra_args.items():
+                if (
+                    isinstance(key, str)
+                    and key.startswith("EngineConfig.onnxruntime.")
+                    and value is not None
+                ):
+                    ort_params[key] = value
+
+        return ort_params
+
     def _build_params(
         self,
         languages: List[str],
@@ -355,7 +403,7 @@ class RapidOCREngine(OCREngine):
             req_det, ocr_version, "det_model_type", ModelType, OCRVersion
         )
 
-        params: Dict[str, Any] = {}
+        params: Dict[str, Any] = self._default_onnxruntime_params(options)
         if raw_version is not None or ocr_version != OCRVersion.PPOCRV6:
             params["Det.ocr_version"] = ocr_version
         if raw_det is not None or ocr_version != OCRVersion.PPOCRV6:

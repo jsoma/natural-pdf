@@ -671,21 +671,45 @@ class ElementManager:
             engine_name=engine_name,
         )
 
+        return self._attach_ocr_elements(word_elements, char_elements)
+
+    def _attach_ocr_elements(
+        self,
+        word_elements: List[TextElement],
+        char_elements: List[TextElement],
+    ) -> List[TextElement]:
+        """Attach pre-converted OCR word/char elements without eagerly materializing native chars."""
+        self.load_elements()
+
         with self._store.transaction():
             store = self._element_store()
             if char_elements:
-                chars = self._materialize_chars()
-                first_new_index = len(chars)
-                chars.extend(char_elements)
-                self._store.set("chars", chars)
-                char_offset = 0
-                for word in word_elements:
-                    if word._obj.get("text") is None or char_offset >= len(char_elements):
-                        continue
-                    char_index = first_new_index + char_offset
-                    char_offset += 1
-                    word._char_indices = [char_index]
-                    word._char_dicts = [chars[char_index]._obj]
+                if not store.get("chars") and self._raw_char_dicts:
+                    raw_chars = self._raw_char_dicts
+                    first_new_index = len(raw_chars)
+                    raw_chars.extend(char._obj for char in char_elements)
+                    self._store.mark_dirty(["chars"])
+                    char_offset = 0
+                    for word in word_elements:
+                        if word._obj.get("text") is None or char_offset >= len(char_elements):
+                            continue
+                        char_index = first_new_index + char_offset
+                        char_offset += 1
+                        word._char_indices = [char_index]
+                        word._char_dicts = [raw_chars[char_index]]
+                else:
+                    chars = self._materialize_chars()
+                    first_new_index = len(chars)
+                    chars.extend(char_elements)
+                    self._store.set("chars", chars)
+                    char_offset = 0
+                    for word in word_elements:
+                        if word._obj.get("text") is None or char_offset >= len(char_elements):
+                            continue
+                        char_index = first_new_index + char_offset
+                        char_offset += 1
+                        word._char_indices = [char_index]
+                        word._char_dicts = [chars[char_index]._obj]
             if word_elements:
                 words = list(store.get("words", []))
                 words.extend(word_elements)
@@ -1365,11 +1389,114 @@ class ElementManager:
         with self._store.transaction():
             store = self._element_store()
             words = list(store.get("words", []))
-            chars = self._materialize_chars()
-
             removed_words = [
                 word for word in words if source_matches(word) and geometry_matches(word)
             ]
+
+            if normalized_sources == {"ocr"} and not store.get("chars"):
+                if not removed_words:
+                    return 0, 0
+                if self._raw_char_dicts is not None:
+                    can_remove_lazily = True
+                    removed_word_dict_ids: set[int] = set()
+                    for word in removed_words:
+                        word_dicts = [
+                            item
+                            for item in getattr(word, "_char_dicts", ())
+                            if isinstance(item, dict)
+                        ]
+                        if not word_dicts and getattr(word, "_char_indices", ()):
+                            can_remove_lazily = False
+                            break
+                        for char_dict in word_dicts:
+                            if str(char_dict.get("source")) != "ocr":
+                                can_remove_lazily = False
+                                break
+                            removed_word_dict_ids.add(id(char_dict))
+                        if not can_remove_lazily:
+                            break
+
+                    if can_remove_lazily:
+                        selected_word_ids = {id(word) for word in removed_words}
+                        retained_words = [
+                            word for word in words if id(word) not in selected_word_ids
+                        ]
+                        removed_char_count = 0
+                        if removed_word_dict_ids:
+                            retained_shared_dict_ids = {
+                                id(char_dict)
+                                for word in retained_words
+                                for char_dict in getattr(word, "_char_dicts", ())
+                                if isinstance(char_dict, dict)
+                                and id(char_dict) in removed_word_dict_ids
+                            }
+                            actually_removed_dict_ids = (
+                                removed_word_dict_ids - retained_shared_dict_ids
+                            )
+                            if actually_removed_dict_ids:
+                                raw_chars = self._raw_char_dicts
+                                first_removed_index = len(raw_chars)
+                                rebuilt_raw_chars: List[Dict[str, Any]] = []
+                                for idx, char_dict in enumerate(raw_chars):
+                                    if id(char_dict) in actually_removed_dict_ids:
+                                        if idx < first_removed_index:
+                                            first_removed_index = idx
+                                        removed_char_count += 1
+                                    else:
+                                        rebuilt_raw_chars.append(char_dict)
+                                self._raw_char_dicts = rebuilt_raw_chars or None
+                                if removed_char_count:
+                                    self._store.mark_dirty(["chars"])
+                                    dict_to_new_index = {
+                                        id(char_dict): idx
+                                        for idx, char_dict in enumerate(rebuilt_raw_chars)
+                                        if idx >= first_removed_index
+                                    }
+                                    full_index_map: Optional[Dict[int, int]] = None
+                                    for word in retained_words:
+                                        trailing_ws = getattr(word, "_trailing_ws", None)
+                                        if (
+                                            isinstance(trailing_ws, dict)
+                                            and id(trailing_ws) in actually_removed_dict_ids
+                                        ):
+                                            word._trailing_ws = None
+                                        indices = getattr(word, "_char_indices", ())
+                                        if not indices or not any(
+                                            i >= first_removed_index for i in indices
+                                        ):
+                                            continue
+                                        word_dicts = [
+                                            item
+                                            for item in getattr(word, "_char_dicts", ())
+                                            if isinstance(item, dict)
+                                        ]
+                                        if len(indices) == len(word_dicts):
+                                            new_indices = []
+                                            for old_idx, char_dict in zip(indices, word_dicts):
+                                                if old_idx < first_removed_index:
+                                                    new_indices.append(old_idx)
+                                                else:
+                                                    mapped = dict_to_new_index.get(id(char_dict))
+                                                    if mapped is not None:
+                                                        new_indices.append(mapped)
+                                            word._char_indices = new_indices
+                                        else:
+                                            if full_index_map is None:
+                                                full_index_map = {
+                                                    id(d): idx
+                                                    for idx, d in enumerate(rebuilt_raw_chars)
+                                                }
+                                            word._char_indices = [
+                                                full_index_map[id(d)]
+                                                for d in word_dicts
+                                                if id(d) in full_index_map
+                                            ]
+                        self._store.set("words", retained_words)
+                        self._mark_content_mutated()
+                        return len(removed_words), removed_char_count
+
+            chars = self._materialize_chars()
+
             all_linked_char_dict_ids = {
                 id(char_dict) for word in words for char_dict in self._word_char_dicts(word, chars)
             }

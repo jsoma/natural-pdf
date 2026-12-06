@@ -131,10 +131,13 @@ class OCRConverter:
         offset_x: float = 0.0,
         offset_y: float = 0.0,
         engine_name: str | None = None,
+        _prevalidated: bool = False,
     ) -> Tuple[List[TextElement], List[TextElement]]:
         # Validate the complete payload before constructing even one element.
         # This keeps mixed valid/invalid payloads atomic.
-        validated_results = validate_classic_ocr_results(ocr_results)
+        validated_results = (
+            ocr_results if _prevalidated else validate_classic_ocr_results(ocr_results)
+        )
 
         words: List[TextElement] = []
         chars: List[TextElement] = []
@@ -199,6 +202,8 @@ class OCRConverter:
             word_element_data["_char_dicts"] = [] if detection_only else [ocr_char_dict.copy()]
 
             word_elem = TextElement(word_element_data, self._page)
+            word_elem._text_manually_set = True
+            word_elem._layout_text_cache = ocr_text
             words.append(word_elem)
 
             if ocr_text is not None and not detection_only:
@@ -207,6 +212,9 @@ class OCRConverter:
                 char_dict.setdefault("adv", char_dict.get("width", 0))
                 char_element_specific_data = char_dict.copy()
                 char_element_specific_data["_char_dicts"] = [char_dict.copy()]
-                chars.append(TextElement(char_element_specific_data, self._page))
+                char_elem = TextElement(char_element_specific_data, self._page)
+                char_elem._text_manually_set = True
+                char_elem._layout_text_cache = ocr_text
+                chars.append(char_elem)
 
         return words, chars
