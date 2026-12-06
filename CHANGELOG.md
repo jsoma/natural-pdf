@@ -31,6 +31,19 @@
   `(0, 0, width, height)`.
 - OCR on a region that extends past the page's CropBox only covers the
   visible part, and the OCR words are placed there.
+- Hosted LLM/VLM calls (layout, checkbox detection, and structured extraction)
+  no longer hardcode retired defaults (`gemini-2.0-flash`, `gpt-4o`,
+  `gpt-4o-mini`); pass `model=` explicitly or configure a default via
+  `natural_pdf.set_default_client(client, model=...)`. `Page.analyze_layout`
+  and `detect_checkboxes` now both honor `model=` (keeping `model_name=`
+  supported).
+- Pinned `rapidocr>=3.10,<4` (PP-OCRv6 default) with proper `OCRVersion` and
+  `ModelType` enum mapping. On PP-OCRv6, `mobile` maps to `small` (also the
+  default when size is omitted), `server` maps to `medium`, and `tiny` is
+  available explicitly by name. Languages absent from PP-OCRv6 (such as `ko`,
+  `ru`, `ar`, `hi`) automatically switch to `PP-OCRv5` `mobile` when
+  `ocr_version` is unspecified; explicit `ocr_version="PP-OCRv6"` keeps the
+  clear error.
 
 ## 0.7.0 - 2026-08-01
 

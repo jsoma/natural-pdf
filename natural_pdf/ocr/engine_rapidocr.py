@@ -169,7 +169,7 @@ class RapidOCREngine(OCREngine):
             "Expected a string or rapidocr.ModelType enum."
         )
 
-    def _check_model_type_for_version(
+    def _resolve_model_type_for_version(
         self,
         mt: Any,
         ocr_version: Any,
@@ -181,15 +181,17 @@ class RapidOCREngine(OCREngine):
         if mt is None:
             return model_type_enum.SMALL if is_v6 else model_type_enum.MOBILE
 
-        v6_sizes = (model_type_enum.TINY, model_type_enum.SMALL, model_type_enum.MEDIUM)
+        if is_v6:
+            v6_aliases = {
+                model_type_enum.MOBILE: model_type_enum.SMALL,
+                model_type_enum.SERVER: model_type_enum.MEDIUM,
+            }
+            if mt in v6_aliases:
+                return v6_aliases[mt]
+            return mt
+
         legacy_sizes = (model_type_enum.MOBILE, model_type_enum.SERVER)
-        if is_v6 and mt not in v6_sizes:
-            raise ValueError(
-                f"RapidOCR {field_name}={mt.value!r} is incompatible with {ocr_version.value}; "
-                "PP-OCRv6 supports 'tiny', 'small', and 'medium' (use ocr_version='PP-OCRv5' or "
-                "'PP-OCRv4' for 'mobile'/'server')."
-            )
-        if not is_v6 and mt not in legacy_sizes:
+        if mt not in legacy_sizes:
             raise ValueError(
                 f"RapidOCR {field_name}={mt.value!r} is only supported with PP-OCRv6; "
                 f"{ocr_version.value} supports 'mobile' and 'server'."
@@ -308,50 +310,48 @@ class RapidOCREngine(OCREngine):
         req_det = self._parse_model_type(raw_det, "det_model_type", ModelType)
         req_rec = self._parse_model_type(raw_rec, "rec_model_type", ModelType) if will_recognize else None
 
-        v6_sizes = (ModelType.TINY, ModelType.SMALL, ModelType.MEDIUM)
-        legacy_sizes = (ModelType.MOBILE, ModelType.SERVER)
-        req_sizes = [mt for mt in (req_det, req_rec) if mt is not None]
+        v6_only_sizes = (ModelType.TINY, ModelType.SMALL, ModelType.MEDIUM)
+        has_v6_only_size = any(mt in v6_only_sizes for mt in (req_det, req_rec) if mt is not None)
 
         if raw_version is not None:
             ocr_version = self._resolve_ocr_version(raw_version, OCRVersion)
         else:
-            has_v6_size = any(mt in v6_sizes for mt in req_sizes)
-            has_legacy_size = any(mt in legacy_sizes for mt in req_sizes)
-            if has_v6_size and has_legacy_size:
-                raise ValueError(
-                    f"Conflicting RapidOCR model sizes: det_model_type={raw_det!r} and "
-                    f"rec_model_type={raw_rec!r}. 'tiny'/'small'/'medium' belong to PP-OCRv6; "
-                    "'mobile'/'server' belong to PP-OCRv5/PP-OCRv4."
+            ocr_version = OCRVersion.PPOCRV6
+            if will_recognize and languages and not has_v6_only_size:
+                v6_rec_mt = self._resolve_model_type_for_version(
+                    req_rec, OCRVersion.PPOCRV6, "rec_model_type", ModelType, OCRVersion
                 )
-            if has_v6_size:
-                candidates = (OCRVersion.PPOCRV6,)
-            elif has_legacy_size:
-                candidates = (OCRVersion.PPOCRV5, OCRVersion.PPOCRV4)
-            else:
-                candidates = (OCRVersion.PPOCRV6, OCRVersion.PPOCRV5, OCRVersion.PPOCRV4)
-
-            ocr_version = candidates[0]
-            if will_recognize and languages:
-                for cand in candidates:
-                    cand_rec_mt = req_rec or (
-                        ModelType.SMALL if cand == OCRVersion.PPOCRV6 else ModelType.MOBILE
-                    )
-                    canonical, supported = self._canonical_lang_for_version(
-                        languages[0], cand, cand_rec_mt, OCRVersion, TaskType, list_supported_langs
-                    )
-                    if canonical in supported:
-                        ocr_version = cand
-                        break
-            if ocr_version != OCRVersion.PPOCRV6:
-                self.logger.info(
-                    "RapidOCR selected %s for languages=%r (det_model_type=%r, rec_model_type=%r).",
-                    ocr_version.value,
-                    languages,
-                    raw_det,
-                    raw_rec,
+                v6_canon, v6_supported = self._canonical_lang_for_version(
+                    languages[0],
+                    OCRVersion.PPOCRV6,
+                    v6_rec_mt,
+                    OCRVersion,
+                    TaskType,
+                    list_supported_langs,
                 )
+                if v6_canon not in v6_supported:
+                    for fallback_ver in (OCRVersion.PPOCRV5, OCRVersion.PPOCRV4):
+                        cand_rec_mt = req_rec or ModelType.MOBILE
+                        fb_canon, fb_supported = self._canonical_lang_for_version(
+                            languages[0],
+                            fallback_ver,
+                            cand_rec_mt,
+                            OCRVersion,
+                            TaskType,
+                            list_supported_langs,
+                        )
+                        if fb_canon in fb_supported:
+                            ocr_version = fallback_ver
+                            self.logger.info(
+                                "RapidOCR PP-OCRv6 does not include recognition for %r; "
+                                "switching to %s (%s).",
+                                languages[0],
+                                fallback_ver.value,
+                                cand_rec_mt.value,
+                            )
+                            break
 
-        det_mt = self._check_model_type_for_version(
+        det_mt = self._resolve_model_type_for_version(
             req_det, ocr_version, "det_model_type", ModelType, OCRVersion
         )
 
@@ -366,7 +366,7 @@ class RapidOCREngine(OCREngine):
             params["Global.use_rec"] = False
             return params
 
-        rec_mt = self._check_model_type_for_version(
+        rec_mt = self._resolve_model_type_for_version(
             req_rec, ocr_version, "rec_model_type", ModelType, OCRVersion
         )
         if raw_version is not None or ocr_version != OCRVersion.PPOCRV6:

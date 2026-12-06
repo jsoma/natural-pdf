@@ -466,62 +466,63 @@ class TestRapidOCR310PinAndOptions:
 
 @pytest.mark.skipif(not _rapidocr_installed(), reason="RapidOCR 3.10 not installed")
 class TestRapidOCR310Mapping:
-    def test_det_model_type_server_without_version_selects_v5_and_retains_server(self):
-        from rapidocr.utils.typings import ModelType, OCRVersion
-
-        engine = RapidOCREngine()
-        params = engine._build_params(["en"], RapidOCROptions(det_model_type="server"))
-
-        assert params["Det.ocr_version"] is OCRVersion.PPOCRV5
-        assert params["Det.model_type"] is ModelType.SERVER
-        assert params["Rec.ocr_version"] is OCRVersion.PPOCRV5
-        assert params["Rec.model_type"] is ModelType.MOBILE
-        resolved = _resolve_via_rapidocr_310(params)
-        assert resolved["Det"] == "ch_PP-OCRv5_det_server.onnx"
-        assert resolved["Rec"] == "en_PP-OCRv5_rec_mobile.onnx"
-
-    def test_rec_model_type_server_retains_server_or_errors_clearly(self):
-        from rapidocr.utils.typings import ModelType, OCRVersion
-
-        engine = RapidOCREngine()
-        # Chinese has a PP-OCRv5 server recognition model; retain SERVER.
-        params_ch = engine._build_params(["ch"], RapidOCROptions(rec_model_type="server"))
-        assert params_ch["Rec.ocr_version"] is OCRVersion.PPOCRV5
-        assert params_ch["Rec.model_type"] is ModelType.SERVER
-        resolved_ch = _resolve_via_rapidocr_310(params_ch)
-        assert resolved_ch["Rec"] == "ch_PP-OCRv5_rec_server.onnx"
-
-        # English has no server rec model; must raise clearly instead of rewriting to MEDIUM.
-        with pytest.raises(ValueError, match=r"server.*medium"):
-            engine._build_params(["en"], RapidOCROptions(rec_model_type="server"))
-
-    def test_automatic_korean_matches_explicit_mobile_korean(self):
+    def test_mobile_and_server_map_to_v6_small_and_medium(self):
         from rapidocr.utils.typings import LangRec, ModelType, OCRVersion
 
         engine = RapidOCREngine()
-        params_auto = engine._build_params(["ko"], None)
-        params_mobile = engine._build_params(["ko"], RapidOCROptions(rec_model_type="mobile"))
 
-        assert params_auto == params_mobile
-        assert params_mobile["Rec.ocr_version"] is OCRVersion.PPOCRV5
-        assert params_mobile["Rec.model_type"] is ModelType.MOBILE
-        assert params_mobile["Rec.lang_type"] is LangRec.KOREAN
-        resolved = _resolve_via_rapidocr_310(params_mobile)
-        assert resolved["Rec"] == "korean_PP-OCRv5_rec_mobile.onnx"
+        # en + mobile -> PP-OCRv6 small
+        params_en_mobile = engine._build_params(
+            ["en"], RapidOCROptions(det_model_type="mobile", rec_model_type="mobile")
+        )
+        assert params_en_mobile["Det.model_type"] is ModelType.SMALL
+        assert params_en_mobile["Rec.model_type"] is ModelType.SMALL
+        resolved_en_mobile = _resolve_via_rapidocr_310(params_en_mobile)
+        assert resolved_en_mobile["Det"] == "PP-OCRv6_det_small.onnx"
+        assert resolved_en_mobile["Rec"] == "PP-OCRv6_rec_small.onnx"
 
-    @pytest.mark.parametrize(
-        "opts",
-        [
-            RapidOCROptions(ocr_version="PP-OCRv6", det_model_type="server"),
-            RapidOCROptions(ocr_version="PP-OCRv6", rec_model_type="mobile"),
-            RapidOCROptions(ocr_version="PP-OCRv5", det_model_type="small"),
-            RapidOCROptions(det_model_type="tiny", rec_model_type="mobile"),
-        ],
-    )
-    def test_incompatible_version_and_model_size_reports_conflict(self, opts):
+        # ja + mobile -> PP-OCRv6 small (no special case needed)
+        params_ja_mobile = engine._build_params(
+            ["ja"], RapidOCROptions(det_model_type="mobile", rec_model_type="mobile")
+        )
+        assert params_ja_mobile["Det.model_type"] is ModelType.SMALL
+        assert params_ja_mobile["Rec.model_type"] is ModelType.SMALL
+        resolved_ja_mobile = _resolve_via_rapidocr_310(params_ja_mobile)
+        assert resolved_ja_mobile["Det"] == "PP-OCRv6_det_small.onnx"
+        assert resolved_ja_mobile["Rec"] == "PP-OCRv6_rec_small.onnx"
+
+        # ko + mobile -> PP-OCRv5 mobile (matches automatic Korean)
+        params_ko_auto = engine._build_params(["ko"], None)
+        params_ko_mobile = engine._build_params(
+            ["ko"], RapidOCROptions(det_model_type="mobile", rec_model_type="mobile")
+        )
+        assert params_ko_mobile == params_ko_auto
+        assert params_ko_mobile["Rec.ocr_version"] is OCRVersion.PPOCRV5
+        assert params_ko_mobile["Rec.model_type"] is ModelType.MOBILE
+        assert params_ko_mobile["Rec.lang_type"] is LangRec.KOREAN
+        resolved_ko_mobile = _resolve_via_rapidocr_310(params_ko_mobile)
+        assert resolved_ko_mobile["Rec"] == "korean_PP-OCRv5_rec_mobile.onnx"
+
+        # en + server -> PP-OCRv6 medium
+        params_en_server = engine._build_params(
+            ["en"], RapidOCROptions(det_model_type="server", rec_model_type="server")
+        )
+        assert params_en_server["Det.model_type"] is ModelType.MEDIUM
+        assert params_en_server["Rec.model_type"] is ModelType.MEDIUM
+        resolved_en_server = _resolve_via_rapidocr_310(params_en_server)
+        assert resolved_en_server["Det"] == "PP-OCRv6_det_medium.onnx"
+        assert resolved_en_server["Rec"] == "PP-OCRv6_rec_medium.onnx"
+
+        # ko + server -> ValueError (neither v6 medium nor v5 server supports Korean)
+        with pytest.raises(ValueError, match="PP-OCRv5"):
+            engine._build_params(["ko"], RapidOCROptions(rec_model_type="server"))
+
+    def test_v5_rejects_v6_only_sizes(self):
         engine = RapidOCREngine()
-        with pytest.raises(ValueError, match=r"incompatible|only supported|Conflicting"):
-            engine._build_params(["en"], opts)
+        with pytest.raises(ValueError, match="only supported with PP-OCRv6"):
+            engine._build_params(
+                ["en"], RapidOCROptions(ocr_version="PP-OCRv5", det_model_type="small")
+            )
 
     def test_det_model_type_server_on_v5_uses_server_enum(self):
         from rapidocr.utils.typings import ModelType, OCRVersion
@@ -587,7 +588,7 @@ class TestRapidOCR310Mapping:
         assert params["Det.ocr_version"] is OCRVersion(expected_version)
         assert params["Rec.model_type"] is ModelType.MOBILE
         assert params["Rec.lang_type"] is getattr(LangRec, expected_enum_name)
-        assert f"selected {expected_version}" in caplog.text
+        assert f"switching to {expected_version}" in caplog.text
         resolved = _resolve_via_rapidocr_310(params)
         assert resolved["Rec"] == expected_model
 
