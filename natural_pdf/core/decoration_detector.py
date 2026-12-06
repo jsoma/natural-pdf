@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from bisect import bisect_left, bisect_right
 from typing import Any, Dict, List, Tuple
 
 logger = logging.getLogger(__name__)
@@ -181,6 +182,12 @@ class DecorationDetector:
                 ch.setdefault("strike", False)
             return
 
+        # Index candidates by top edge. A candidate qualifies when
+        # ly0 >= mid_y0 - 1 and ly1 <= mid_y1 + 1; since ly0 <= ly1, its ly0
+        # also lies in [mid_y0 - 1, mid_y1 + 1], so bisect narrows the scan.
+        candidates.sort(key=lambda c: c[1])
+        cand_y0 = [c[1] for c in candidates]
+
         for ch in char_dicts:
             ch.setdefault("strike", False)
             try:
@@ -196,9 +203,11 @@ class DecorationDetector:
             mid_y0 = top + STRIKE_DEFAULTS["band_top_frac"] * height
             mid_y1 = top + STRIKE_DEFAULTS["band_bottom_frac"] * height
 
+            lo = bisect_left(cand_y0, mid_y0 - 1.0)
+            hi = bisect_right(cand_y0, mid_y1 + 1.0)
             in_band = [
                 (lx0, lx1)
-                for lx0, ly0, lx1, ly1 in candidates
+                for lx0, ly0, lx1, ly1 in candidates[lo:hi]
                 if (ly0 >= (mid_y0 - 1.0)) and (ly1 <= (mid_y1 + 1.0))
             ]
             if _union_coverage(x0, x1, in_band) >= STRIKE_DEFAULTS["coverage_ratio"]:
@@ -235,6 +244,10 @@ class DecorationDetector:
                 ch.setdefault("underline", False)
             return
 
+        # Index candidates by vertical midpoint, the value the band test reads.
+        candidates.sort(key=lambda c: (c[1] + c[3]) / 2.0)
+        cand_mid = [(c[1] + c[3]) / 2.0 for c in candidates]
+
         for ch in char_dicts:
             ch.setdefault("underline", False)
             try:
@@ -250,11 +263,9 @@ class DecorationDetector:
             band_top = bottom - UNDERLINE_DEFAULTS["band_frac"] * height
             band_bottom = bottom + UNDERLINE_DEFAULTS["below_pad"]
 
-            in_band = [
-                (lx0, lx1)
-                for lx0, ly0, lx1, ly1 in candidates
-                if band_top <= (ly0 + ly1) / 2.0 <= band_bottom
-            ]
+            lo = bisect_left(cand_mid, band_top)
+            hi = bisect_right(cand_mid, band_bottom)
+            in_band = [(lx0, lx1) for lx0, _ly0, lx1, _ly1 in candidates[lo:hi]]
             if _union_coverage(x0, x1, in_band) >= UNDERLINE_DEFAULTS["coverage_ratio"]:
                 ch["underline"] = True
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional, Sequence
 
+from natural_pdf.tables.utils import plumber_index
 from natural_pdf.tables.utils.guides import adjust_explicit_vertical_guides
 
 logger = logging.getLogger(__name__)
@@ -169,7 +170,7 @@ def extract_tables_plumber(
 
     if _has_alt_text_regions(region):
         try:
-            found_tables = cropped.find_tables(table_settings)
+            found_tables = plumber_index.find_tables(cropped, table_settings)
         except Exception:
             logger.debug(
                 "Region %s: find_tables failed; falling back without alt_text",
@@ -183,5 +184,5 @@ def extract_tables_plumber(
             )
             return process_tables_with_rtl(region, tables)
 
-    tables = cropped.extract_tables(table_settings)
+    tables = plumber_index.extract_tables(cropped, table_settings)
     return process_tables_with_rtl(region, tables)
