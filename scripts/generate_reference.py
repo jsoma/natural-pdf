@@ -41,6 +41,7 @@ import ast
 import dataclasses
 import inspect
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -65,6 +66,11 @@ class ReferenceGenerationError(RuntimeError):
 
 def _md_escape(text: str) -> str:
     return text.replace("|", "\\|").replace("\n", " ")
+
+
+def _rst_literals_to_md(text: str) -> str:
+    """Docstrings use RST ``literal`` markup; Markdown wants single backticks."""
+    return re.sub(r"``(.+?)``", r"`\1`", text)
 
 
 def _md_table(headers: Sequence[str], rows: Iterable[Sequence[str]]) -> str:
@@ -810,7 +816,7 @@ def generate_ocr_options_page() -> str:
         meta_lines: List[str] = []
         doc = inspect.getdoc(cls) or ""
         if doc:
-            meta_lines.append(" ".join(doc.split()))
+            meta_lines.append(_rst_literals_to_md(" ".join(doc.split())))
         if used_by:
             meta_lines.append("Used by engine(s): " + ", ".join(_code(n) for n in used_by) + ".")
         elif cls is base:
@@ -832,7 +838,7 @@ def generate_ocr_options_page() -> str:
                     _code(f.name),
                     _code(annotation_text(cls, f)),
                     _code(default_repr(f)),
-                    field_docs.get(cls.__name__, {}).get(f.name, ""),
+                    _rst_literals_to_md(field_docs.get(cls.__name__, {}).get(f.name, "")),
                 )
             )
         sections.append(_md_table(["Option", "Type", "Default", "Description"], rows))

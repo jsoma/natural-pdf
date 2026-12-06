@@ -99,5 +99,5 @@ def test_solve_index_uses_staged_thumbnail_assets():
     # Cards are raw HTML (<a class="npdf-card"><img src="assets/...">) since
     # the Starlight conversion; the staging script rewrites the relative srcs.
     solve_index = (REPO_ROOT / "docs" / "solve" / "index.md").read_text(encoding="utf-8")
-    assert solve_index.count('src="assets/') == 8
+    assert solve_index.count('src="assets/') == 7
     assert "https://jsoma.github.io/natural-pdf/solve/assets/" not in solve_index

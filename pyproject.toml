@@ -88,13 +88,9 @@ notebook = [
 ]
 
 docs = [
-    "mkdocs<2",
-    "mkdocs-material",
-    "mkdocs-redirects",
-    "mkdocstrings[python]",
-    "pymdown-extensions",
-    # Direct dependency: scripts/generate_api_reference.py must keep working
-    # after the mkdocs stack (and its transitive griffe) is removed.
+    # scripts/docs_stage.py imports yaml.
+    "PyYAML",
+    # scripts/generate_api_reference.py imports griffe.
     "griffelib>=2.0.2,<3",
 ]
 
@@ -123,11 +119,6 @@ dev = [
     "pre-commit",
     "setuptools",
     "mktestdocs",
-    "mkdocs<2",
-    "mkdocs-material",
-    "mkdocs-redirects",
-    "mkdocstrings[python]",
-    "pymdown-extensions",
 ]
 
 quality = [

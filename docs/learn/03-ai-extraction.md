@@ -55,7 +55,7 @@ When you need counting, synthesis, or judgment, you need a language model.
 
 ## Structured extraction with an LLM
 
-`page.extract()` takes a list of field names and an OpenAI-compatible client — OpenAI, Google's compatibility endpoint, OpenRouter, a local server, anything with the same API shape. The page's text is sent to the model; you get back one value per field.
+`page.extract()` takes a list of field names, an OpenAI-compatible client and a model name — OpenAI, Google's compatibility endpoint, OpenRouter, a local server, anything with the same API shape. The page's text is sent to the model; you get back one value per field.
 
 ```python {.skip-execution}
 from openai import OpenAI
@@ -77,6 +77,20 @@ results.to_dict()
 ```
 
 Two things worth noticing. "full name of state" came back `'Illinois'` even though the page only ever says *Ill.* — that's the LLM's value-add, and exactly the kind of nuance `ask()` couldn't do. And every value is a string: list-of-names schemas are quick and loose. Field names get their spaces converted to underscores in the result keys.
+
+### Gemini, OpenRouter or a local server
+
+If your API key is for Gemini or OpenRouter, or the model runs on your own machine, point the OpenAI client at that service with `base_url` and name the model with `model=`. OpenRouter's `base_url` is `https://openrouter.ai/api/v1`; a local Ollama server's is `http://localhost:11434/v1`.
+
+```python {.skip-execution}
+client = OpenAI(
+    api_key=GOOGLE_API_KEY,
+    base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
+)
+results = page.extract(fields, client=client, model="gemini-3.1-flash-lite")
+```
+
+To stop repeating the model name, set it once with `natural_pdf.set_default_client(client, model="gemini-3.1-flash-lite")`. After that, `page.extract(fields, client=client)` uses that model. `extract()` still needs `client=`; without it, it runs the local question-answering model from the previous section. If there is no model from either place, Natural PDF raises a `ValueError` and sends nothing; it does not pick a model for you.
 
 ### Citations and confidence
 

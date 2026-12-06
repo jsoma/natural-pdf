@@ -8,16 +8,11 @@ thumbnail: 1
 
 This PDF is a set of complaint records from a local law enforcement agency — a database report printed to paper. Each complaint is a form-like block holding one-to-many tables of complaints and officers, the layout repeats with fields that are sometimes empty, and black redaction boxes break the automatic column detection right where you need it most.
 
-This host rejects downloads from Python's built-in `urllib` (a plain `PDF(url)` gets a 403), so fetch the bytes with `requests` and hand them to `PDF()` — it accepts any file-like object:
-
 ```python
-from io import BytesIO
-
-import requests
 from natural_pdf import PDF
 
 url = "https://pub-4e99d31d19cb404d8d4f5f7efa51ef6e.r2.dev/pdfs/k046682-111320-opa-lea-database-install_1/k046682-111320-opa-lea-database-install_1.pdf"
-pdf = PDF(BytesIO(requests.get(url).content))
+pdf = PDF(url)
 pdf.show(cols=3)
 ```
 

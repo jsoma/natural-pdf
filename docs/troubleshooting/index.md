@@ -228,4 +228,4 @@ flow = Flow(segments=cols, arrangement="vertical")
 print(flow.extract_text()[:120])
 ```
 
-Flows support `find()` / `find_all()` and spatial navigation just like pages, so anchors and `until=` boundaries can cross column (and page) breaks. Worked examples: [Page structure](../learn/04-page-structure.md) and [Multi-column reflow](../solve/multi-column-reflow.md).
+Flows support `find()` / `find_all()` and spatial navigation just like pages, so anchors and `until=` boundaries can cross column (and page) breaks. Worked example: [Page structure](../learn/04-page-structure.md).

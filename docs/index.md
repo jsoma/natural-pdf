@@ -2,12 +2,13 @@
 
 A Python library for PDF extraction built on [pdfplumber](https://github.com/jsvine/pdfplumber). Find and extract content using CSS-like selectors and spatial navigation. Simple code that makes sense.
 
-Demos:
+Demos from the Natural PDF workshop (Colab notebooks with answers):
 
-- [Basics](https://colab.research.google.com/github/jsoma/natural-pdf-workshop/blob/main/docs/01-Natural%20PDF%20basics%20with%20text%20and%20tables-ANSWERS.ipynb)
-- [OCR and scanned PDFs](https://colab.research.google.com/github/jsoma/natural-pdf-workshop/blob/main/docs/02-OCR%20and%20AI%20magic-ANSWERS.ipynb)
-- [AI and data extraction](https://colab.research.google.com/github/jsoma/natural-pdf-workshop/blob/main/docs/03-AI%20and%20data%20extraction-ANSWERS.ipynb)
-- [Columns, multi-page flows](https://colab.research.google.com/github/jsoma/natural-pdf-workshop/blob/main/docs/04-Page%20structure-ANSWERS.ipynb)
+- [Basics](https://colab.research.google.com/github/jsoma/natural-pdf-workshop/blob/main/docs/natural-pdf/01-natural-pdf-basics-with-text-and-tables-ANSWERS.ipynb)
+- [OCR and scanned PDFs](https://colab.research.google.com/github/jsoma/natural-pdf-workshop/blob/main/docs/natural-pdf/02-ocr-and-ai-magic-ANSWERS.ipynb)
+- [AI and data extraction](https://colab.research.google.com/github/jsoma/natural-pdf-workshop/blob/main/docs/natural-pdf/03-ai-and-data-extraction-ANSWERS.ipynb)
+- [Columns, multi-page flows](https://colab.research.google.com/github/jsoma/natural-pdf-workshop/blob/main/docs/natural-pdf/04-page-structure-ANSWERS.ipynb)
+- [Putting it all together](https://colab.research.google.com/github/jsoma/natural-pdf-workshop/blob/main/docs/natural-pdf/05-final-boss-ANSWERS.ipynb)
 
 <div style="max-width: 400px; margin: auto"><a href="assets/sample-screen.png"><img src="assets/sample-screen.png"></a></div>
 
@@ -27,12 +28,12 @@ from natural_pdf import PDF
 pdf = PDF('https://github.com/jsoma/natural-pdf/raw/refs/heads/main/pdfs/01-practice.pdf')
 page = pdf.pages[0]
 
-# Find the title and get content below it
-title = page.find('text:contains("Summary"):bold')
-content = title.below().extract_text()
+# Find the "Summary:" label and get the paragraph below it, down to the next rule
+summary = page.find('text:contains("Summary"):bold')
+content = summary.below(until='line', include_source=True).extract_text()
 
-# Exclude everything above 'CONFIDENTIAL' and below last line on page
-page.add_exclusion(page.find('text:contains("CONFIDENTIAL")').above())
+# Exclude the letterhead above "Site:" and everything below the last line on the page
+page.add_exclusion(page.find('text:contains("Site:")').above())
 page.add_exclusion(page.find_all('line')[-1].below())
 
 # Get the clean text without header/footer
@@ -46,7 +47,7 @@ The documentation is organized into six sections:
 - **[Get Started](get-started/index.md)** - Install Natural PDF (base vs. `[all]`), open a PDF, and extract your first value and table. Includes a [translation guide for pdfplumber users](get-started/from-pdfplumber.md).
 - **[Learn](learn/index.md)** - A six-part course: [text and tables](learn/01-text-and-tables.md), [OCR](learn/02-ocr.md), [AI extraction](learn/03-ai-extraction.md), [page structure](learn/04-page-structure.md), [grids](learn/05-grids.md), and [putting it together across whole documents](learn/06-putting-it-together.md).
 - **[Concepts](concepts/index.md)** - How the library actually works: the [spatial model](concepts/spatial-model.md), [how text becomes elements](concepts/text-and-elements.md), [exclusions](concepts/exclusions.md), [selectors](concepts/selectors.md), [a table-extraction decision guide](concepts/tables.md), and [engines and models](concepts/engines-and-models.md).
-- **[Solve](solve/index.md)** - Worked solutions to real problem documents: multi-column reflow, zebra-stripe tables, pixelated scans, multi-page tables, and more.
+- **[Solve](solve/index.md)** - Worked solutions to real problem documents: zebra-stripe tables, pixelated scans, multi-page tables, and more.
 - **[Troubleshooting](troubleshooting/index.md)** - Symptom-indexed fixes for empty extractions, garbled text, missed rows, and OCR failures.
 - **[For Agents](for-agents/index.md)** - Canonical patterns, return types, and anti-patterns for LLMs and coding agents writing Natural PDF code.
 
@@ -57,8 +58,8 @@ The documentation is organized into six sections:
 Use CSS-like selectors to find text, shapes, and more.
 
 ```python
-# Find bold text containing "Revenue"
-page.find('text:contains("Revenue"):bold').extract_text()
+# Find bold text containing "Violations"
+page.find('text:contains("Violations"):bold').extract_text()
 
 # Find all large text
 page.find_all('text[size>=12]').extract_text()
@@ -70,11 +71,11 @@ Move around the page relative to elements, not just coordinates.
 
 ```python
 # Extract text below a specific heading
-intro_text = page.find('text:contains("Introduction")').below().extract_text()
+table_text = page.find('text:contains("Violations")').below().extract_text()
 
-# Extract text from one heading to the next
-methods_text = page.find('text:contains("Methods")').below(
-    until='text:contains("Results")'
+# Extract text from one label down to the next
+details = page.find('text:contains("Site:")').below(
+    until='text:contains("Summary")', include_endpoint=False
 ).extract_text()
 ```
 
@@ -87,8 +88,8 @@ Easily extract text content, automatically handling common page elements like he
 page_text = page.extract_text()
 
 # Extract text from a specific region
-some_region = page.find(...)
-region_text = some_region.extract_text()
+summary_region = page.find('text:contains("Summary")').below(until='line')
+region_text = summary_region.extract_text()
 ```
 
 ### Apply OCR
@@ -96,14 +97,15 @@ region_text = some_region.extract_text()
 Extract text from scanned documents using various OCR engines.
 
 ```python
-# Apply OCR using the default engine
-page.apply_ocr()
+# Apply OCR to a scanned page using the default engine
+scan = PDF('https://github.com/jsoma/natural-pdf/raw/refs/heads/main/pdfs/needs-ocr.pdf').pages[0]
+scan.apply_ocr()
 
 # Select the OCR text if you need the created elements
-ocr_elements = page.find_all("text[source=ocr]")
+ocr_elements = scan.find_all("text[source=ocr]")
 
 # Extract text (will use OCR results if available)
-text = page.extract_text()
+text = scan.extract_text()
 ```
 
 OCR supports recognition (default), detection refresh (`detect_only=True`),
@@ -117,7 +119,7 @@ recognized text. `PDF.apply_ocr` also supports `pages=` and `show_progress=`;
 
 Use AI models to detect document structures like titles, paragraphs, and tables.
 
-```python
+```python {.skip-execution}
 # Detect document structure
 page.analyze_layout()
 
@@ -135,21 +137,17 @@ Use guides and row anchors when a table is visually clear but automatic table
 extraction misses rows or columns.
 
 ```python
-header = page.find('text:contains("CASE #")')
-texts = list(page.find_all("text"))
-header_row = [el for el in texts if abs(el.top - header.top) <= 2]
-row_anchors = [
-    el
-    for el in texts
-    if el.extract_text().strip().startswith("23-") and el.top > header.top
-]
+header = page.find('text:contains("Statute")')
+table_area = header.below(include_source=True)
 
-df = page.extract_table_guided(
-    header_row,
-    row_anchors,
-    cell_extract="words",
-    cell_overlap="center",
-).to_df()
+# Column boundaries come from the header words, row boundaries from the statute numbers
+header_row = table_area.find_all("text").filter(lambda el: abs(el.top - header.top) <= 2)
+row_anchors = table_area.find_all("text[x0<90]").filter(lambda el: el.top > header.top)
+
+guides = table_area.guides().from_headers_and_row_anchors(
+    header_row, row_anchors, row_align="top"
+)
+df = guides.extract_table().to_df()
 ```
 
 For row-shaped content that is not a full table, use stable visual anchors:
@@ -159,7 +157,7 @@ rows = pdf.pages.extract_anchored_rows(
     lambda page: [
         el
         for el in page.find_all("text")
-        if el.extract_text().strip().isdigit() and el.x1 < 70
+        if el.extract_text()[:1].isdigit() and el.x1 < 100
     ],
     side="right",
 )
@@ -170,9 +168,9 @@ clean_lines = [row.text for row in rows]
 
 Ask natural language questions directly to your documents.
 
-```python
-# Ask a question
-result = page.ask("What was the company's revenue in 2022?")
+```python {.skip-execution}
+# Ask a question (downloads a local question-answering model on first use)
+result = page.ask("What is the violation count?")
 print(f"Answer: {result.answer}")
 ```
 
@@ -182,7 +180,7 @@ Debug and understand your extractions visually.
 
 ```python
 # Highlight headings
-page.find_all('text[size>=14]').show(color="red", label="Headings")
+page.find_all('text[size>=12]').show(color="red", label="Headings")
 
 # Launch the interactive viewer (Jupyter)
 page.viewer()

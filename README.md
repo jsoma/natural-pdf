@@ -52,14 +52,15 @@ page.extract_text()
 # Find elements using CSS-like selectors
 heading = page.find('text:contains("Summary"):bold')
 
-# Extract content below the heading
-content = heading.below().extract_text()
+# Extract the paragraph below the heading, down to the next rule
+content = heading.below(until='line', include_source=True).extract_text()
 
 # Examine all the bold text on the page
 page.find_all('text:bold').show()
 
-# Exclude parts of the page from selectors/extractors
-header = page.find('text:contains("CONFIDENTIAL")').above()
+# Exclude parts of the page from selectors/extractors:
+# the letterhead above "Site:" and everything below the last line
+header = page.find('text:contains("Site:")').above()
 footer = page.find_all('line')[-1].below()
 page.add_exclusion(header)
 page.add_exclusion(footer)
@@ -75,7 +76,7 @@ And as a fun bonus, `page.viewer()` will provide an interactive method to explor
 Natural PDF offers a range of features for working with PDFs:
 
 *   **CSS-like Selectors:** Find elements using intuitive query strings (`page.find('text:bold')`).
-*   **Spatial Navigation:** Select content relative to other elements (`heading.below()`, `element.select_until(...)`).
+*   **Spatial Navigation:** Select content relative to other elements (`heading.below()`, `heading.below(until='line')`).
 *   **Text & Table Extraction:** Get clean text or structured table data, automatically handling exclusions.
 *   **OCR Integration:** Extract text from scanned documents with RapidOCR by default, plus opt-in engines like PaddleOCR or Doctr.
 *   **Layout Analysis:** Detect document structures (titles, paragraphs, tables) using various engines (e.g., YOLO, Paddle, LLM via API).

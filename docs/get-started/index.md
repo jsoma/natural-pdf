@@ -43,7 +43,7 @@ pip install "natural-pdf[all]"
 `natural-pdf[all]` is the recommended install for document work. It bundles three extras — `ai`, `export`, and `quality`:
 
 - **`ai`** — `rapidocr` (the default OCR engine), `torch`, `torchvision`, `transformers`, `sentence-transformers`, `timm`, `doclayout_yolo`, and (on Apple Silicon only) `mlx-vlm`. This unlocks `page.apply_ocr()`, local question answering with `page.ask()`, `page.classify()`, semantic search with `pdf.search()`, layout detection with `page.analyze_layout()`, and local VLM OCR/extraction.
-- **`export`** — `pikepdf`, `img2pdf`, `openpyxl`, `jupytext`, `nbformat`. This unlocks searchable PDF output (`pdf.save_searchable()`) and Excel export.
+- **`export`** — `pikepdf`, `img2pdf`, `openpyxl`, `jupytext`, `nbformat`. This unlocks searchable PDF output (`pdf.save_pdf("out.pdf", ocr=True)`) and Excel export.
 - **`quality`** — `pyspellchecker`, `langdetect`. Garble-rate diagnostics for `to_llm()` output (detects OCR'd or corrupted text layers).
 
 It is a large install — `torch` alone is over a gigabyte of wheels. If you only work with digital PDFs and never OCR, classify, or ask questions locally, the base install is enough.
@@ -58,7 +58,7 @@ It is a large install — `torch` alone is over a gigabyte of wheels. If you onl
 | Semantic search over pages | `pdf.search("hazardous materials")` | `ai` | `pip install "natural-pdf[all]"` |
 | Detect layout regions | `page.analyze_layout("yolo")` | `ai` | `pip install "natural-pdf[all]"` |
 | Run a local VLM (GLM-OCR) | `page.apply_ocr(engine="glm_ocr")` | `ai` | `pip install "natural-pdf[all]"` |
-| Save a searchable PDF | `pdf.save_searchable("out.pdf")` | `export` | `pip install "natural-pdf[export]"` |
+| Save a searchable PDF | `pdf.save_pdf("out.pdf", ocr=True)` | `export` | `pip install "natural-pdf[export]"` |
 | Flag garbled text layers | `page.to_llm()` diagnostics | `quality` | `pip install "natural-pdf[quality]"` |
 | Use PaddleOCR | `page.apply_ocr(engine="paddle")` | `paddle` (not in `all`) | `pip install "natural-pdf[paddle]"` |
 | Use EasyOCR | `page.apply_ocr(engine="easyocr")` | none | `pip install easyocr` |
@@ -68,19 +68,19 @@ It is a large install — `torch` alone is over a gigabyte of wheels. If you onl
 `paddle` is deliberately not part of `all`: it pins `numpy` below 2.0 and ships its own runtime, so install it only if you need PaddleOCR.
 
 :::caution[These operations download models on first use]
-Installing `natural-pdf[all]` does **not** download models. The first *call* to each of these features does, into your Hugging Face cache, and the files are reused after that. Sizes below are approximate — check before running these on a metered connection or an offline machine.
+Installing `natural-pdf[all]` does **not** download models. The first *call* to each of these features does, into your Hugging Face cache, and the files are reused after that. On a metered connection or an offline machine, check each model's size on its Hugging Face page first.
 
-| Operation | Model | Approx. download |
-|---|---|---|
-| `page.ask(...)` / `page.extract(...)` with no LLM client (the `doc_qa` engine) | `impira/layoutlm-document-qa` | ~500 MB |
-| `page.classify(..., using="text")` | `facebook/bart-large-mnli` | ~1.6 GB |
-| `page.classify(..., using="vision")` | `openai/clip-vit-base-patch16` | ~600 MB |
-| VLM OCR / `to_markdown()` with GLM-OCR | `zai-org/GLM-OCR` (Apple Silicon gets the 4-bit `mlx-community/GLM-OCR-4bit` instead, which is smaller) | ~2 GB |
-| `pdf.search(...)` | `all-MiniLM-L6-v2` sentence embeddings | ~90 MB |
-| `page.analyze_layout("yolo")` | DocLayout-YOLO weights (`juliozhao/DocLayout-YOLO-DocStructBench`) | tens of MB |
-| `page.detect_checkboxes()` | YOLO12n ONNX (`wendys-llc/checkbox-detector`) | ~10 MB |
+| Operation | Model |
+|---|---|
+| `page.ask(...)` / `page.extract(...)` with no LLM client (the `doc_qa` engine) | `impira/layoutlm-document-qa` |
+| `page.classify(..., using="text")` | `facebook/bart-large-mnli` |
+| `page.classify(..., using="vision")` | `openai/clip-vit-base-patch16` |
+| VLM OCR / `to_markdown()` with GLM-OCR | `zai-org/GLM-OCR` (Apple Silicon gets the 4-bit `mlx-community/GLM-OCR-4bit` instead, which is smaller) |
+| `pdf.search(...)` | `all-MiniLM-L6-v2` sentence embeddings |
+| `page.analyze_layout("yolo")` | DocLayout-YOLO weights (`juliozhao/DocLayout-YOLO-DocStructBench`) |
+| `page.detect_checkboxes()` | YOLO12n ONNX (`wendys-llc/checkbox-detector`) |
 
-The default OCR path is the exception: `page.apply_ocr()` uses RapidOCR, whose standard models ship inside the `rapidocr` package — no download on first use.
+The default OCR path is the exception: `page.apply_ocr()` uses RapidOCR, whose default PP-OCRv6 models ship inside the `rapidocr` package, so English and the other languages PP-OCRv6 covers need no download. Korean, Cyrillic, Arabic and Devanagari text uses a PP-OCRv5 model that downloads on first use, as do the larger `server` models.
 :::
 
 ## Check your environment

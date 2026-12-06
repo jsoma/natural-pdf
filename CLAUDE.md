@@ -24,7 +24,7 @@ natural_pdf/          # Library source
   tables/             # Table detection and extraction engines
   widgets/            # Viewer and notebook widgets
   engine_registry/    # Public engine-registration API (register_ocr_engine, register_layout_engine, ...)
-docs/                 # mkdocs site source (tutorials, cookbooks, API reference)
+docs/                 # docs site content (built by docs-site/, Astro + Starlight)
 tests/                # pytest suite
 pdfs/                 # Test PDFs — use these, don't create new ones
 scripts/              # Build/CI scripts (notebook executor, publish)

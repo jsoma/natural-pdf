@@ -28,22 +28,22 @@ Registering an engine costs nothing — it's a name and a factory. Models load (
 Nothing downloads at import. The first *use* of a model-backed engine fetches its weights, then caches them:
 
 - **Hugging Face-hosted models** (most of them) land in the HF hub cache — `~/.cache/huggingface/hub` by default; set `HF_HOME` to move it. Delete a `models--…` directory there and the next run re-downloads it.
-- **RapidOCR** stores its ONNX models inside the installed `rapidocr` package (about 28 MB for the default detection/recognition pair).
+- **RapidOCR** keeps its ONNX models inside the installed `rapidocr` package. The default PP-OCRv6 small detection/recognition pair ships in the wheel (about 32 MB); other languages and model sizes download there on first use.
 
-Approximate on-disk cache sizes, measured on a working install — treat as ballpark, model repos change:
+Check a model's size on its Hugging Face page before running it on a metered connection:
 
-| First call | Model | Cache size |
-|---|---|---|
-| `analyze_layout()` (yolo, the default) | `juliozhao/DocLayout-YOLO-DocStructBench` | ~40 MB |
-| `analyze_layout('tatr')` / `method='tatr'` tables | `microsoft/table-transformer-detection` + `…-structure-recognition-v1.1-all` | ~220 MB + ~110 MB |
-| `analyze_layout('doclayout')` | `PaddlePaddle/PP-DocLayoutV3_safetensors` | ~45 MB |
-| `apply_ocr()` (rapidocr, the default) | PP-OCRv4 ONNX models | ~28 MB |
-| `page.ask(...)` / `extract(engine="doc_qa")` | `impira/layoutlm-document-qa` | ~490 MB |
-| `classify(..., using="text")` | `facebook/bart-large-mnli` | ~1.5 GB |
-| `classify(..., using="vision")` | `openai/clip-vit-base-patch16` | ~1.1 GB |
-| `pdf.search(...)` | `sentence-transformers/all-MiniLM-L6-v2` | ~170 MB |
-| `apply_ocr(engine="glm_ocr")` | `zai-org/GLM-OCR` (4-bit MLX variant on Apple Silicon) | ~2.5 GB full / less for 4-bit |
-| `extract(..., engine="vlm")` with no model | `Qwen/Qwen3-VL-2B-Instruct` | multi-GB (2B-parameter VLM) |
+| First call | Model |
+|---|---|
+| `analyze_layout()` (yolo, the default) | `juliozhao/DocLayout-YOLO-DocStructBench` |
+| `analyze_layout('tatr')` / `method='tatr'` tables | `microsoft/table-transformer-detection` + `…-structure-recognition-v1.1-all` |
+| `analyze_layout('doclayout')` | `PaddlePaddle/PP-DocLayoutV3_safetensors` |
+| `apply_ocr()` (rapidocr, the default) | PP-OCRv6 small ONNX models, bundled with `rapidocr` (no download for English) |
+| `page.ask(...)` / `extract(engine="doc_qa")` | `impira/layoutlm-document-qa` |
+| `classify(..., using="text")` | `facebook/bart-large-mnli` |
+| `classify(..., using="vision")` | `openai/clip-vit-base-patch16` |
+| `pdf.search(...)` | `sentence-transformers/all-MiniLM-L6-v2` |
+| `apply_ocr(engine="glm_ocr")` | `zai-org/GLM-OCR` (4-bit MLX variant on Apple Silicon) |
+| `extract(..., engine="vlm")` with no model | `Qwen/Qwen3-VL-2B-Instruct` (2B-parameter VLM) |
 
 The pattern to internalize: **selectors and geometry are free; the first OCR/layout/QA/classification call on a fresh machine will sit in a download.** In containers and CI, pre-warm or mount the HF cache.
 
@@ -88,11 +88,11 @@ page.extract(Schema, engine="vlm")                    # → remote: same rule
 
 page.apply_ocr(engine="vlm", model="zai-org/GLM-OCR") # → LOCAL: explicit model wins
 page.apply_ocr(engine="glm_ocr")                      # → LOCAL: shorthand resolves a local model
-page.extract(Schema, engine="vlm", client=my_client)  # → remote, to *that* client
+page.extract(Schema, engine="vlm", client=my_client)  # → remote, to *that* client, with the default model
 ```
 
 - **The default client applies only when you passed neither `model=` nor `client=`.** It's a fallback for the fully-unspecified call, nothing more.
 - **An explicit `model=` never routes to the default client.** This is a deliberate privacy guarantee: naming a local model means your document images run in-process, even with a remote default configured. Internally the dispatch suppresses the default client for the whole call (`suppress_default_client()`), so nothing nested can backfill it either. The same guarantee covers the shorthand engines (`glm_ocr`, `dots`, `chandra`, `paddlevl`) — they resolve to a pinned local model. (Before 0.7 this leaked: a shared code path could backfill the global client and send pages to a remote endpoint despite an explicitly local model. That's fixed and now contractual.)
-- **An explicit `client=` always wins** and is used as given; if you passed a client but no model, the default *model name* (not client) can fill in.
+- **An explicit `client=` always wins** and is used as given; if you passed a client but no model, the default *model name* (not client) fills in. With no default model either, the call raises `ValueError`: hosted calls never fall back to a built-in model name.
 
 So the audit question "did this document leave the machine?" has a static answer: only if you passed a `client=`, or you called a VLM feature with no model and no client while a default client was set. Everything else — every named model, every shorthand engine, every classic OCR/layout/QA/classification engine — is local inference.

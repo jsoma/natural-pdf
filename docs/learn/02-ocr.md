@@ -36,7 +36,7 @@ One element on the whole page — an image. There are no words, no lines, no rec
 
 ## Run the default engine
 
-`apply_ocr()` runs [RapidOCR](https://github.com/RapidAI/RapidOCR), the default engine. Its models ship inside the `rapidocr` package, so there's no download on first use — it just runs. One wrinkle: the engine narrates its model loading at INFO level, and it resets its own log level as it initializes each component, so the reliable mute button is a logger *filter*:
+`apply_ocr()` runs [RapidOCR](https://github.com/RapidAI/RapidOCR), the default engine. Its default models ship inside the `rapidocr` package, so English text needs no download — it just runs. For other languages, pass `languages=[...]`. RapidOCR's default model (PP-OCRv6) has no Korean, Cyrillic, Arabic or Devanagari recognizer; for those languages Natural PDF uses PP-OCRv5 automatically, which downloads on first use. One wrinkle: the engine narrates its model loading at INFO level, and it resets its own log level as it initializes each component, so the reliable mute button is a logger *filter*:
 
 ```python
 import logging

@@ -1,6 +1,6 @@
 # Learn
 
-A five-part course on getting structured data out of PDFs. Each page builds
+A six-part course on getting structured data out of PDFs. Each page builds
 on the previous one, mostly using a single running document — a fake
 inspection report — first as clean digital text, then as a scan.
 

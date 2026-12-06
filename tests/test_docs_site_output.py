@@ -109,8 +109,8 @@ def test_route_page_exists_with_single_h1(route):
 def test_redirects_match_config_and_resolve():
     redirects = parse_config_redirects()
     assert (
-        len(redirects) == 59
-    ), f"expected 59 redirects in astro.config.mjs, found {len(redirects)}"
+        len(redirects) == 60
+    ), f"expected 60 redirects in astro.config.mjs, found {len(redirects)}"
     failures = []
     for source, dest in redirects:
         page = DIST / source.strip("/") / "index.html"

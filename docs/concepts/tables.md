@@ -113,7 +113,7 @@ result.to_df()
 A scanned table has no text elements, so every rung above sees an empty page. OCR is not a table strategy — it's the step that creates the elements the ladder needs:
 
 ```python {.skip-execution}
-page.apply_ocr(engine="rapidocr")        # downloads/loads an OCR model on first use
+page.apply_ocr(engine="rapidocr")        # default English model ships with rapidocr; no download
 page.extract_table().to_df()             # now re-enter the ladder at rung 1
 ```
 

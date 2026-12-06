@@ -50,13 +50,7 @@ If you're new to the library, start with [Learn](../learn/01-text-and-tables.md)
 
 ## Multi-column layouts
 
-<div class="npdf-cards">
-  <a class="npdf-card" href="multi-column-reflow.md">
-    <img src="assets/multi-column-reflow-thumb.png" alt="Three-column page with two tables">
-    <strong>Multi-column pages that read in the wrong order</strong>
-    <span class="npdf-card-desc">Three columns with tables buried in them — naive extraction reads straight across all three at once, interleaving unrelated sentences.</span>
-  </a>
-</div>
+A page with three columns and tables inside them is worked through in [Page structure](../learn/04-page-structure.md), which reads the columns in order with a `Flow`.
 
 ## Redactions and form printouts
 

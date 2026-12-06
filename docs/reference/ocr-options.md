@@ -16,14 +16,14 @@ Fields shared by every engine's options class. `extra_args` is passed through to
 
 ## `ChandraOCROptions`
 
-Specific options for the Chandra OCR engine (VLM-based document OCR). Install: ``pip install chandra-ocr[hf]``
+Specific options for the Chandra OCR engine (VLM-based document OCR). Install: `pip install chandra-ocr[hf]`
 
 Used by engine(s): `chandra2`.
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `method` | `str` | `'hf'` | Inference backend: ``"hf"`` for local HuggingFace, ``"vllm"`` for remote vLLM server. |
-| `vllm_url` | `Optional[str]` | `None` | URL for the vLLM server when ``method="vllm"``. |
+| `method` | `str` | `'hf'` | Inference backend: `"hf"` for local HuggingFace, `"vllm"` for remote vLLM server. |
+| `vllm_url` | `Optional[str]` | `None` | URL for the vLLM server when `method="vllm"`. |
 | `max_output_tokens` | `int` | `12384` | Maximum number of tokens to generate per page. |
 
 ## `DoctrOCROptions`
@@ -113,8 +113,8 @@ Used by engine(s): `paddle`.
 | `use_textline_orientation` | `Optional[bool]` | `False` |  |
 | `textline_orientation_batch_size` | `Optional[int]` | `None` |  |
 | `text_recognition_batch_size` | `Optional[int]` | `None` |  |
-| `text_det_limit_side_len` | `Optional[int]` | `736` | WAITING FOR FIX |
-| `text_det_limit_type` | `Optional[str]` | `'max'` | WAITING FOR FIX |
+| `text_det_limit_side_len` | `Optional[int]` | `736` | Side-length limit (pixels) for the detection input image. |
+| `text_det_limit_type` | `Optional[str]` | `'max'` | `"max"` caps the longest side at that limit; `"min"` raises the shortest side to it. |
 | `text_det_thresh` | `Optional[float]` | `None` |  |
 | `text_det_box_thresh` | `Optional[float]` | `None` |  |
 | `text_det_unclip_ratio` | `Optional[float]` | `None` |  |
@@ -153,7 +153,7 @@ Used by engine(s): `paddlevl`.
 
 ## `RapidOCROptions`
 
-Specific options for the RapidOCR engine (RapidOCR >= 3.10). RapidOCR runs PaddleOCR models via ONNX Runtime without requiring PaddlePaddle. Models are downloaded on first use. RapidOCR 3.10 defaults to ``PP-OCRv6`` with ``"small"`` models (available sizes: ``"tiny"``, ``"small"``, ``"medium"``). Earlier versions (``"PP-OCRv5"``, ``"PP-OCRv4"``) use ``"mobile"`` and ``"server"`` model types and include recognition models for scripts not covered by ``PP-OCRv6`` (such as Korean, Cyrillic, Arabic, and Devanagari).
+Specific options for the RapidOCR engine (RapidOCR >= 3.10). RapidOCR runs PaddleOCR models via ONNX Runtime without requiring PaddlePaddle. The default `PP-OCRv6` `"small"` models ship inside the `rapidocr` package; other versions and sizes download on first use. RapidOCR 3.10 defaults to `PP-OCRv6` with `"small"` models (available sizes: `"tiny"`, `"small"`, `"medium"`). Earlier versions (`"PP-OCRv5"`, `"PP-OCRv4"`) use `"mobile"` and `"server"` model types and include recognition models for scripts not covered by `PP-OCRv6` (such as Korean, Cyrillic, Arabic, and Devanagari).
 
 Used by engine(s): `rapidocr`.
 
@@ -180,7 +180,7 @@ Used by engine(s): `surya`.
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `strip_math` | `bool` | `True` | Remove ``<math>…</math>`` tags and their content from OCR output. HTML formatting tags (``<b>``, etc.) are always stripped. |
+| `strip_math` | `bool` | `True` | Remove `<math>…</math>` tags and their content from OCR output. HTML formatting tags (`<b>`, etc.) are always stripped. |
 
 ## Engines without a typed options class
 

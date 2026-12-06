@@ -106,7 +106,7 @@ tables[1].extract_table().to_df().head()
 
 ## Crossing pages, not just columns
 
-Columns are the manual case. Page breaks are so common that spatial navigation handles them directly with `multipage=True` — no Flow required. Here's a school district's library weeding log (the next page dissects it fully; right now it makes one point). The June 6 batch says it removed 130 copies, and its entries run on for several pages:
+Columns are the manual case. Page breaks are so common that spatial navigation handles them directly with `multipage=True` — no Flow required. Here's a school district's library weeding log ([Putting it together](06-putting-it-together.md) dissects it fully; right now it makes one point). The June 6 batch says it removed 130 copies, and its entries run on for several pages:
 
 ```python
 books = PDF("pdfs/Atlanta_Public_Schools_GA_sample.pdf")

@@ -6,8 +6,8 @@ Turns an authored markdown page into three artifacts:
 1. Executed markdown + assets: the page with each ``python`` fence followed by
    its rendered outputs. PIL images are saved as content-addressed PNGs in
    ``<out>/assets/<page>/<sha256-prefix>.png`` and injected as image refs;
-   pandas DataFrames are injected as their HTML repr (raw HTML is fine for
-   mkdocs-material); stdout / plain-text results become a fenced ``output``
+   pandas DataFrames are injected as their HTML repr (raw HTML passes
+   through to the Starlight site); stdout / plain-text results become a fenced ``output``
    block. Bare trailing expressions render (notebook semantics — each fence
    is executed as a notebook cell via jupytext + nbclient).
 2. An unexecuted ``.ipynb`` (jupytext conversion of the page) with a prepended
@@ -153,7 +153,7 @@ RAW_FIXTURE_BASE = f"https://raw.githubusercontent.com/{COLAB_REPO}/{COLAB_BRANC
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*[a-zA-Z]")
 # Quoted committed-fixture path in code, e.g. PDF("pdfs/01-practice.pdf").
 FIXTURE_PATH_RE = re.compile(r"(['\"])pdfs/([^'\"]+?\.pdf)\1")
-# Pandas DataFrame reprs carry a <style scoped> block mkdocs doesn't need.
+# Pandas DataFrame reprs carry a <style scoped> block the site doesn't need.
 STYLE_SCOPED_RE = re.compile(r"<style scoped>.*?</style>\s*", re.DOTALL)
 # ATX heading; group(2) is the heading text (trailing #'s tolerated).
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")

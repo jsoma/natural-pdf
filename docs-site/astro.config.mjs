@@ -3,7 +3,7 @@
 // Content in src/content/docs/ and static files in public/ are populated by
 // scripts/docs_stage.py (both directories are gitignored). This file is the
 // single source of truth for site URL, sidebar order, and legacy redirects
-// (ported verbatim from mkdocs.yml).
+// (first ported from the retired mkdocs.yml).
 import { defineConfig, passthroughImageService } from "astro/config";
 import starlight from "@astrojs/starlight";
 import remarkNpdfTabs from "./src/plugins/remark-npdf-tabs.mjs";
@@ -51,8 +51,8 @@ export default defineConfig({
       components: {
         Head: "./src/components/Head.astro",
       },
-      // Sidebar ported 1:1 from the `nav:` section of mkdocs.yml
-      // (35 pages; group labels, page labels, and order verbatim).
+      // Sidebar: 34 pages. solve/multi-column-reflow was merged into
+      // learn/04-page-structure and now redirects there.
       sidebar: [
         { label: "Home", link: "/" },
         {
@@ -91,7 +91,6 @@ export default defineConfig({
           label: "Solve",
           items: [
             { slug: "solve" },
-            { label: "Multi-column reflow", slug: "solve/multi-column-reflow" },
             { label: "Zebra-stripe table", slug: "solve/zebra-stripe-table" },
             { label: "Arabic election table", slug: "solve/arabic-election-table" },
             { label: "Use-of-force logs", slug: "solve/use-of-force-logs" },
@@ -118,8 +117,8 @@ export default defineConfig({
       ],
     }),
   ],
-  // Legacy URL redirects, ported 1:1 from the redirect_maps in mkdocs.yml
-  // (59 entries). Astro requires sources WITHOUT the base prefix but
+  // Legacy URL redirects (59 ported from the retired mkdocs.yml, plus one
+  // for a merged page). Astro requires sources WITHOUT the base prefix but
   // destinations WITH it — a destination without /natural-pdf 404s.
   redirects: {
     // Retired getting-started section -> new six-section site
@@ -156,7 +155,7 @@ export default defineConfig({
     "/cookbook/guides/": "/natural-pdf/learn/05-grids/",
     "/cookbook/messy-tables/": "/natural-pdf/concepts/tables/",
     "/cookbook/form-cells/": "/natural-pdf/concepts/tables/",
-    "/cookbook/multi-column-layouts/": "/natural-pdf/solve/multi-column-reflow/",
+    "/cookbook/multi-column-layouts/": "/natural-pdf/learn/04-page-structure/",
     "/cookbook/ocr-then-navigate/": "/natural-pdf/learn/02-ocr/",
     "/cookbook/multipage-content/": "/natural-pdf/learn/04-page-structure/",
     "/cookbook/troubleshooting/": "/natural-pdf/troubleshooting/",
@@ -184,7 +183,9 @@ export default defineConfig({
     "/describe/": "/natural-pdf/learn/01-text-and-tables/",
     "/loops-and-groups/": "/natural-pdf/learn/06-putting-it-together/",
     "/text-analysis/": "/natural-pdf/concepts/selectors/",
-    "/reflowing-pages/": "/natural-pdf/solve/multi-column-reflow/",
+    "/reflowing-pages/": "/natural-pdf/learn/04-page-structure/",
     "/finetuning/": "/natural-pdf/learn/02-ocr/",
+    // Merged pages
+    "/solve/multi-column-reflow/": "/natural-pdf/learn/04-page-structure/",
   },
 });

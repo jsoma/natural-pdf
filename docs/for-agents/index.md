@@ -84,7 +84,7 @@ for expr, value in checks:
 | `ValueError` | Unknown `deskew_kwargs` keys in `deskew()` / `detect_skew_angle()` | `natural_pdf/deskew/deskew_provider.py` |
 | `ValueError` | `to_llm()` with `detail` not in `('brief', 'standard', 'full')` or `include_hints` not in `('none', 'descriptive', 'api')` | `natural_pdf/describe/to_llm.py` |
 | `ValueError` | `region.find_all(overlap=...)` not in `('full', 'partial', 'center')` | `natural_pdf/services/selector_service.py` |
-| `ValueError` / `TypeError` | `extract()` argument validation: unknown `engine`, unknown `using`, `engine="llm"` without `client=`, schema that is neither a Pydantic model class nor a sequence of field names | `natural_pdf/services/extraction_service.py` |
+| `ValueError` / `TypeError` | `extract()` argument validation: unknown `engine`, unknown `using`, `engine="llm"` without `client=`, a `client=` with no `model=` and no default model, schema that is neither a Pydantic model class nor a sequence of field names | `natural_pdf/services/extraction_service.py` |
 | `TextExtractionError` | `extract_text(layout=...)` with an invalid layout bbox (non-positive width/height), malformed character data, or a failed layout reconstruction | `natural_pdf/text/pipeline.py` |
 | `OCRError` | An OCR provider returns a malformed payload (bad `image_size`, non-mapping results, wrong field types) | `natural_pdf/core/ocr_converter.py` |
 | `ClassificationError` | Classification engine/payload failures, including batch classification | `natural_pdf/classification/pipelines.py`, `natural_pdf/core/pdf.py` |
@@ -182,7 +182,7 @@ op            = (bare) | = | != | < | <= | > | >= | ~= | *= | ^= | $=
 Whether a call sends page images off-machine follows one rule (implemented identically in OCR dispatch and extraction):
 
 - **Explicit `model=` ⇒ local.** Naming a model runs it in-process, and the default client is suppressed for the whole call — nothing nested can backfill a remote endpoint. Shorthand engines (`glm_ocr`, `dots`, `chandra`, `paddlevl`) resolve to pinned local models and get the same guarantee.
-- **Explicit `client=` ⇒ remote,** to exactly that client.
+- **Explicit `client=` ⇒ remote,** to exactly that client. The model comes from `model=` or the default set with `set_default_client(..., model=...)`; with neither, the call raises `ValueError`.
 - **The default client (`natural_pdf.set_default_client(...)`) applies only when *both* `model=` and `client=` are unset.**
 
 ```python {.skip-execution}
@@ -194,7 +194,7 @@ natural_pdf.set_default_client(OpenAI(), model="gpt-5-mini")
 page.apply_ocr(engine="vlm")                           # remote: default client fills the gap
 page.apply_ocr(engine="vlm", model="zai-org/GLM-OCR")  # LOCAL: explicit model wins
 page.apply_ocr(engine="glm_ocr")                       # LOCAL: shorthand pins a local model
-page.extract(Schema, engine="vlm", client=my_client)   # remote, to that client
+page.extract(Schema, engine="vlm", client=my_client)   # remote, to that client, with the default model
 ```
 
 Audit question "did this document leave the machine?" — only if you passed `client=`, or called a VLM feature with no model and no client while a default client was set. Everything else (every named model, every classic OCR/layout/QA/classification engine) is local inference. Details: [Engines and Models](../concepts/engines-and-models.md).

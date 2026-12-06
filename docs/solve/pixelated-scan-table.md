@@ -8,16 +8,11 @@ thumbnail: 1
 
 This PDF holds wait-time data for a state agency call center, released through a public records request. It's a heavily pixelated scan — no text layer at all — and the table on page one has ruling lines the scanner half-dissolved. Reading the numbers is hard for a human; for a machine it takes OCR plus hand-drawn column boundaries.
 
-One wrinkle before the PDF itself: this host rejects downloads from Python's built-in `urllib` (a plain `PDF(url)` gets a 403), so fetch the bytes with `requests` and hand them over — `PDF()` accepts a path, a URL, or any file-like object.
-
 ```python
-from io import BytesIO
-
-import requests
 from natural_pdf import PDF
 
 url = "https://pub-4e99d31d19cb404d8d4f5f7efa51ef6e.r2.dev/pdfs/statecallcenterdata_redacted/statecallcenterdata_redacted.pdf"
-pdf = PDF(BytesIO(requests.get(url).content))
+pdf = PDF(url)
 page = pdf.pages[0]
 page.show()
 ```

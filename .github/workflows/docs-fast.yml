@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'docs/**'
+      - 'README.md'
       - 'docs-site/**'
       - 'scripts/docs_build.py'
       - 'scripts/docs_stage.py'
@@ -89,6 +90,18 @@ jobs:
           if [ "$found" = "0" ]; then
             echo "No new-format docs sections yet (docs/get-started, docs/concepts, docs/learn); nothing to execute."
           fi
+          exit "$failed"
+
+      # README.md and docs/index.md sit outside the section loop above, so
+      # run their snippets too: they hold the first example a visitor copies.
+      # Output goes to a scratch dir; neither page is overlaid on the site.
+      - name: Execute README and home page snippets
+        run: |
+          failed=0
+          for page in README.md docs/index.md; do
+            uv run python scripts/docs_build.py "$page" \
+              --out "$RUNNER_TEMP/docs-home-executed" || failed=1
+          done
           exit "$failed"
 
       - name: Check generated reference pages are current

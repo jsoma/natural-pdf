@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - 'docs/**'
+      - 'README.md'
       - 'docs-site/**'
       - 'natural_pdf/**'
       - 'pdfs/**'
@@ -90,6 +91,18 @@ jobs:
             else
               rm -rf "docs-executed/$section"
             fi
+          done
+          exit "$failed"
+
+      # README.md and docs/index.md sit outside the section loop above, so
+      # run their snippets too: they hold the first example a visitor copies.
+      # Output goes to a scratch dir; neither page is overlaid on the site.
+      - name: Execute README and home page snippets
+        run: |
+          failed=0
+          for page in README.md docs/index.md; do
+            uv run python scripts/docs_build.py "$page" \
+              --out "$RUNNER_TEMP/docs-home-executed" || failed=1
           done
           exit "$failed"
 

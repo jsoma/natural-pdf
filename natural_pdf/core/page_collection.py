@@ -762,10 +762,10 @@ class PageCollection(
         Choose one saving mode:
         - `ocr=True`: Creates a new, image-based PDF using OCR results. This
           makes the text generated during the natural-pdf session searchable,
-          but loses original vector content. Requires 'ocr-export' extras.
+          but loses original vector content. Requires the `export` extra.
         - `original=True`: Extracts the original pages from the source PDF,
           preserving all vector content, fonts, and annotations. OCR results
-          from the natural-pdf session are NOT included. Requires 'ocr-export' extras.
+          from the natural-pdf session are NOT included. Requires the `export` extra.
         - `apply_exclusions=True`: Saves the original pages with exclusion zones
           whited out. Cannot be combined with ocr=True.
 

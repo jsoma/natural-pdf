@@ -9,17 +9,12 @@ thumbnail: 1
 This PDF holds election results from the Tunisian region of Mednine: one long table split over four pages, with spanning header cells, rotated headers, and — the real test — Arabic script, which reads right-to-left. Natural PDF handles RTL text ordering during extraction, so the words come out in logical order rather than reversed.
 
 ```python
-from io import BytesIO
-
-import requests
 from natural_pdf import PDF
 
 url = "https://pub-4e99d31d19cb404d8d4f5f7efa51ef6e.r2.dev/pdfs/mednine/mednine.pdf"
-pdf = PDF(BytesIO(requests.get(url).content))
+pdf = PDF(url)
 pdf.show(cols=3)
 ```
-
-One wrinkle before the PDF itself: this host rejects downloads from Python's built-in `urllib` (a plain `PDF(url)` gets a 403), so fetch the bytes with `requests` and hand them over — `PDF()` accepts a path, a URL, or any file-like object.
 
 Since the PDF is all one big table with nothing else in the way, the whole job is: treat four pages as one page, extract one table, clean up in pandas.
 

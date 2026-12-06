@@ -89,7 +89,7 @@ Natural PDF combines traditional PDF parsing with modern AI capabilities. It pro
 - If one PDF text object spans adjacent values, such as two dates in neighboring columns, split that value with a pattern after extraction instead of duplicating it across cells.
 
 ### OCR Engines
-- `rapidocr`: Default, lightweight ONNX models (~15MB)
+- `rapidocr`: Default, lightweight ONNX models (PP-OCRv6 small, about 32 MB, inside the `rapidocr` package; other languages and sizes download on first use)
 - `paddle`: Fast, CPU-friendly
 - `paddlevl`: VLM-based document understanding (charts, complex layouts)
 - `doctr`: Document-focused OCR

@@ -204,9 +204,11 @@ class PaddleOCROptions(BaseOCROptions):
     text_recognition_batch_size: Optional[int] = None
 
     # Detection parameters (can be overridden at predict time)
-    # https://github.com/PaddlePaddle/PaddleOCR/issues/15424
-    text_det_limit_side_len: Optional[int] = 736  # WAITING FOR FIX
-    text_det_limit_type: Optional[str] = "max"  # WAITING FOR FIX
+    # Explicit defaults work around https://github.com/PaddlePaddle/PaddleOCR/issues/15424
+    text_det_limit_side_len: Optional[int] = 736
+    """Side-length limit (pixels) for the detection input image."""
+    text_det_limit_type: Optional[str] = "max"
+    """``"max"`` caps the longest side at that limit; ``"min"`` raises the shortest side to it."""
     text_det_thresh: Optional[float] = None
     text_det_box_thresh: Optional[float] = None
     text_det_unclip_ratio: Optional[float] = None
@@ -429,7 +431,8 @@ class RapidOCROptions(BaseOCROptions):
     Specific options for the RapidOCR engine (RapidOCR >= 3.10).
 
     RapidOCR runs PaddleOCR models via ONNX Runtime without requiring
-    PaddlePaddle. Models are downloaded on first use.
+    PaddlePaddle. The default ``PP-OCRv6`` ``"small"`` models ship inside the
+    ``rapidocr`` package; other versions and sizes download on first use.
 
     RapidOCR 3.10 defaults to ``PP-OCRv6`` with ``"small"`` models
     (available sizes: ``"tiny"``, ``"small"``, ``"medium"``). Earlier

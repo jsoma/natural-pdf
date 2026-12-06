@@ -1295,11 +1295,11 @@ class PDF(
         Choose one saving mode:
         - `ocr=True`: Creates a new, image-based PDF using OCR results from all pages.
           Text generated during the natural-pdf session becomes searchable,
-          but original vector content is lost. Requires 'ocr-export' extras.
+          but original vector content is lost. Requires the `export` extra.
         - `original=True`: Saves a copy of the original PDF file this object represents.
           Any OCR results or analyses from the natural-pdf session are NOT included.
           If the PDF was opened from an in-memory buffer, this mode may not be suitable.
-          Requires 'ocr-export' extras.
+          Requires the `export` extra.
         - `apply_exclusions=True`: Saves the original PDF with exclusion zones whited out.
           Exclusion regions added via add_exclusion() are covered with white rectangles,
           preserving the rest of the original vector content. Cannot be combined with ocr=True.
