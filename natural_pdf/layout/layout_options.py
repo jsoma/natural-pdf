@@ -183,16 +183,18 @@ class DocLayoutOptions(BaseLayoutOptions):
 class VLMLayoutOptions(BaseLayoutOptions):
     """Options specific to VLM-based layout detection (any OpenAI-compatible API or local model)."""
 
-    model_name: str = "gemini-2.0-flash"
+    model_name: Optional[str] = None
     client: Optional[Any] = None  # Allow passing a pre-configured client
     languages: Optional[List[str]] = None  # Language hints for VLM prompt
 
     def __post_init__(self):
         """Validate VLM layout options."""
         super().__post_init__()
-        self.model_name = validate_non_empty_string(
-            self.model_name, "model_name", "VLMLayoutOptions", default="gemini-2.0-flash"
-        )
+        if self.model_name is not None:
+            validated = validate_non_empty_string(
+                self.model_name, "model_name", "VLMLayoutOptions", default=""
+            )
+            self.model_name = validated or None
 
 
 # Backward-compatible alias

@@ -426,15 +426,23 @@ class DoctrOCROptions(BaseOCROptions):
 @dataclass
 class RapidOCROptions(BaseOCROptions):
     """
-    Specific options for the RapidOCR engine.
+    Specific options for the RapidOCR engine (RapidOCR >= 3.10).
 
-    RapidOCR uses PaddleOCR models converted to ONNX format, providing
-    the same accuracy with simpler installation (~15MB vs ~500MB).
+    RapidOCR runs PaddleOCR models via ONNX Runtime without requiring
+    PaddlePaddle. Models are downloaded on first use.
+
+    RapidOCR 3.10 defaults to ``PP-OCRv6`` with ``"small"`` models
+    (available sizes: ``"tiny"``, ``"small"``, ``"medium"``). Earlier
+    versions (``"PP-OCRv5"``, ``"PP-OCRv4"``) use ``"mobile"`` and
+    ``"server"`` model types and include recognition models for scripts
+    not covered by ``PP-OCRv6`` (such as Korean, Cyrillic, Arabic, and
+    Devanagari).
     """
 
     # Constructor settings
-    det_model_type: str = "mobile"  # "mobile" or "server"
-    rec_model_type: str = "mobile"  # "mobile" or "server"
+    ocr_version: Optional[str] = None  # "PP-OCRv6" (default), "PP-OCRv5", or "PP-OCRv4"
+    det_model_type: Optional[str] = None  # PP-OCRv6: "tiny"/"small"/"medium"; v5/v4: "mobile"/"server"
+    rec_model_type: Optional[str] = None  # PP-OCRv6: "tiny"/"small"/"medium"; v5/v4: "mobile"/"server"
     config_path: Optional[str] = None  # Path to custom config.yaml
 
     # Runtime settings (passed to __call__)
@@ -457,6 +465,7 @@ class RapidOCROptions(BaseOCROptions):
     def _init_key(self) -> Optional[str]:
         return _canonical_option_key(
             {
+                "ocr_version": self.ocr_version,
                 "det_model_type": self.det_model_type,
                 "rec_model_type": self.rec_model_type,
                 "config_path": self.config_path,

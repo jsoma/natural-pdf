@@ -1,13 +1,13 @@
 # ocr_engine_rapidocr.py
-"""RapidOCR engine implementation.
+"""RapidOCR engine implementation (RapidOCR >= 3.10).
 
-RapidOCR uses PaddleOCR models converted to ONNX format, providing
-the same accuracy with simpler installation (~15MB vs ~500MB).
+RapidOCR runs PaddleOCR models via ONNX Runtime without requiring
+PaddlePaddle.
 """
 
 import importlib.util
 import logging
-from typing import Any, List, Optional
+from typing import Any, Dict, List, Optional, Union
 
 from PIL import Image
 
@@ -20,53 +20,414 @@ from .ocr_options import BaseOCROptions, RapidOCROptions
 class RapidOCREngine(OCREngine):
     """RapidOCR engine implementation.
 
-    RapidOCR provides PaddleOCR models via ONNX runtime, offering:
-    - Simpler installation (~15MB vs ~500MB for PaddlePaddle)
-    - Same model accuracy as PaddleOCR
-    - Cross-platform compatibility via ONNX
+    RapidOCR provides PaddleOCR models via ONNX Runtime, offering:
+    - Cross-platform inference without requiring PaddlePaddle
+    - PP-OCRv6 (default in RapidOCR 3.10) with tiny/small/medium model sizes
+    - PP-OCRv5 and PP-OCRv4 mobile/server models for additional scripts
     """
 
     def __init__(self):
         super().__init__()
         self._engine: Optional[Any] = None
+        self._rec_initialized: bool = False
+        self._pending_detect_only: bool = False
 
     def is_available(self) -> bool:
         """Check if the rapidocr library is installed."""
         return importlib.util.find_spec("rapidocr") is not None
 
-    # Map common language codes to RapidOCR LangRec enum values.
-    _LANG_MAP = {
-        "en": "EN",
-        "eng": "EN",
-        "english": "EN",
-        "ch": "CH",
-        "zh": "CH",
-        "chinese": "CH",
-        "chinese_cht": "CHINESE_CHT",
-        "ja": "JAPAN",
-        "japan": "JAPAN",
-        "japanese": "JAPAN",
-        "ko": "KOREAN",
-        "korean": "KOREAN",
-        "ar": "ARABIC",
-        "arabic": "ARABIC",
-        "th": "TH",
-        "thai": "TH",
-        "ta": "TA",
-        "tamil": "TA",
-        "te": "TE",
-        "telugu": "TE",
-        "ka": "KA",
-        "latin": "LATIN",
-        "la": "LATIN",
-        "cyrillic": "CYRILLIC",
-        "devanagari": "DEVANAGARI",
-        "el": "EL",
-        "greek": "EL",
+    # Map non-canonical language codes/names to RapidOCR canonical language keys.
+    # Canonical keys (e.g. "en", "ch", "fr", "la", "latin") pass through as-is.
+    _LANG_MAP: Dict[str, str] = {
+        "eng": "en",
+        "english": "en",
+        "zh": "ch",
+        "zh-cn": "ch",
+        "zh_cn": "ch",
+        "zh-hans": "ch",
+        "chinese": "ch",
+        "zh-tw": "chinese_cht",
+        "zh_tw": "chinese_cht",
+        "zh-hant": "chinese_cht",
+        "ja": "japan",
+        "jp": "japan",
+        "jpn": "japan",
+        "japanese": "japan",
+        "ko": "korean",
+        "kor": "korean",
+        "ar": "arabic",
+        "ara": "arabic",
+        "tha": "th",
+        "thai": "th",
+        "tam": "ta",
+        "tamil": "ta",
+        "tel": "te",
+        "telugu": "te",
+        "georgian": "ka",
+        "ell": "el",
+        "greek": "el",
+        "ru": "cyrillic",
+        "rus": "cyrillic",
+        "russian": "cyrillic",
+        "uk": "cyrillic",
+        "ukrainian": "cyrillic",
+        "bg": "cyrillic",
+        "bulgarian": "cyrillic",
+        "be": "cyrillic",
+        "belarusian": "cyrillic",
+        "hi": "devanagari",
+        "hin": "devanagari",
+        "hindi": "devanagari",
+        "mr": "devanagari",
+        "marathi": "devanagari",
+        "ne": "devanagari",
+        "nepali": "devanagari",
+        "fra": "fr",
+        "fre": "fr",
+        "french": "fr",
+        "deu": "de",
+        "ger": "de",
+        "german": "de",
+        "spa": "es",
+        "spanish": "es",
+        "ita": "it",
+        "italian": "it",
+        "por": "pt",
+        "portuguese": "pt",
+        "nld": "nl",
+        "dut": "nl",
+        "dutch": "nl",
+        "pol": "pl",
+        "polish": "pl",
+        "vie": "vi",
+        "vietnamese": "vi",
+        "tur": "tr",
+        "turkish": "tr",
+        "swe": "sv",
+        "swedish": "sv",
+        "dan": "da",
+        "danish": "da",
+        "nor": "no",
+        "norwegian": "no",
+        "fin": "fi",
+        "finnish": "fi",
+        "ces": "cs",
+        "cze": "cs",
+        "czech": "cs",
+        "hun": "hu",
+        "hungarian": "hu",
+        "ron": "ro",
+        "rum": "ro",
+        "romanian": "ro",
+        "ind": "id",
+        "indonesian": "id",
+        "msa": "ms",
+        "may": "ms",
+        "malay": "ms",
     }
 
+    @staticmethod
+    def _resolve_ocr_version(raw: Any, ocr_version_enum: Any) -> Any:
+        if raw is None:
+            return ocr_version_enum.PPOCRV6
+        if isinstance(raw, ocr_version_enum):
+            return raw
+        if isinstance(raw, str):
+            key = raw.strip().lower().replace("_", "-").replace("pp-ocr", "").replace("ppocr", "")
+            by_key = {
+                "v6": ocr_version_enum.PPOCRV6,
+                "v5": ocr_version_enum.PPOCRV5,
+                "v4": ocr_version_enum.PPOCRV4,
+            }
+            if key in by_key:
+                return by_key[key]
+        raise ValueError(
+            f"Unsupported RapidOCR ocr_version={raw!r}. "
+            "Supported values: 'PP-OCRv6', 'PP-OCRv5', 'PP-OCRv4'."
+        )
+
+    def _parse_model_type(
+        self,
+        raw: Any,
+        field_name: str,
+        model_type_enum: Any,
+    ) -> Any:
+        if raw is None:
+            return None
+        if isinstance(raw, model_type_enum):
+            return raw
+        if isinstance(raw, str):
+            try:
+                return model_type_enum(raw.strip().lower())
+            except ValueError as exc:
+                raise ValueError(
+                    f"Unsupported RapidOCR {field_name}={raw!r}. "
+                    "Expected one of 'tiny', 'small', 'medium', 'mobile', 'server'."
+                ) from exc
+        raise ValueError(
+            f"Unsupported RapidOCR {field_name}={raw!r}. "
+            "Expected a string or rapidocr.ModelType enum."
+        )
+
+    def _check_model_type_for_version(
+        self,
+        mt: Any,
+        ocr_version: Any,
+        field_name: str,
+        model_type_enum: Any,
+        ocr_version_enum: Any,
+    ) -> Any:
+        is_v6 = ocr_version == ocr_version_enum.PPOCRV6
+        if mt is None:
+            return model_type_enum.SMALL if is_v6 else model_type_enum.MOBILE
+
+        v6_sizes = (model_type_enum.TINY, model_type_enum.SMALL, model_type_enum.MEDIUM)
+        legacy_sizes = (model_type_enum.MOBILE, model_type_enum.SERVER)
+        if is_v6 and mt not in v6_sizes:
+            raise ValueError(
+                f"RapidOCR {field_name}={mt.value!r} is incompatible with {ocr_version.value}; "
+                "PP-OCRv6 supports 'tiny', 'small', and 'medium' (use ocr_version='PP-OCRv5' or "
+                "'PP-OCRv4' for 'mobile'/'server')."
+            )
+        if not is_v6 and mt not in legacy_sizes:
+            raise ValueError(
+                f"RapidOCR {field_name}={mt.value!r} is only supported with PP-OCRv6; "
+                f"{ocr_version.value} supports 'mobile' and 'server'."
+            )
+        return mt
+
+    def _canonical_lang_for_version(
+        self,
+        raw_lang: str,
+        ocr_version: Any,
+        rec_model_type: Any,
+        ocr_version_enum: Any,
+        task_type_enum: Any,
+        list_supported_langs: Any,
+    ) -> tuple[str, set[str]]:
+        lang_key = raw_lang.lower().strip()
+        canonical = self._LANG_MAP.get(lang_key, lang_key)
+        supported = set(list_supported_langs(task_type_enum.REC, ocr_version, rec_model_type))
+
+        if ocr_version == ocr_version_enum.PPOCRV6:
+            if canonical == "latin":
+                canonical = "la"
+        elif canonical == "la":
+            canonical = "latin"
+        elif canonical not in supported:
+            v6_latin = set(list_supported_langs(task_type_enum.REC, ocr_version_enum.PPOCRV6)) - {
+                "ch",
+                "chinese_cht",
+                "en",
+                "japan",
+            }
+            if canonical in v6_latin:
+                canonical = "latin"
+        return canonical, supported
+
+    def _resolve_rec_language(
+        self,
+        raw_lang: str,
+        ocr_version: Any,
+        rec_model_type: Any,
+        lang_rec_enum: Any,
+        ocr_version_enum: Any,
+        task_type_enum: Any,
+        list_supported_langs: Any,
+    ) -> Union[Any, str]:
+        lang_key = raw_lang.lower().strip()
+        canonical, supported = self._canonical_lang_for_version(
+            raw_lang,
+            ocr_version,
+            rec_model_type,
+            ocr_version_enum,
+            task_type_enum,
+            list_supported_langs,
+        )
+
+        if canonical in supported:
+            try:
+                return lang_rec_enum(canonical)
+            except ValueError:
+                return canonical
+
+        alt_versions = [
+            ver.value
+            for ver in (ocr_version_enum.PPOCRV6, ocr_version_enum.PPOCRV5, ocr_version_enum.PPOCRV4)
+            if ver != ocr_version
+            and self._canonical_lang_for_version(
+                raw_lang,
+                ver,
+                None,
+                ocr_version_enum,
+                task_type_enum,
+                list_supported_langs,
+            )[0]
+            in set(list_supported_langs(task_type_enum.REC, ver))
+        ]
+        lang_desc = f"{raw_lang!r}" if canonical == lang_key else f"{raw_lang!r} ({canonical!r})"
+        if rec_model_type.value == "server":
+            hint = (
+                " Only 'ch' has a 'server' recognition model on PP-OCRv5/PP-OCRv4; "
+                "use rec_model_type='mobile' (PP-OCRv5) or rec_model_type='medium' (PP-OCRv6)."
+            )
+        elif alt_versions:
+            vers_str = ", ".join(repr(v) for v in alt_versions)
+            hint = (
+                f" To use this language, pass options=RapidOCROptions("
+                f"ocr_version={alt_versions[0]!r}) (supported by {vers_str})."
+            )
+        else:
+            hint = (
+                " Pass a language code supported by PP-OCRv6 (e.g. 'en', 'ch', 'fr', 'de', 'ja') "
+                "or select ocr_version='PP-OCRv5' / 'PP-OCRv4' for additional scripts."
+            )
+
+        raise ValueError(
+            f"RapidOCR {ocr_version.value} ({rec_model_type.value}) does not include a "
+            f"recognition model for language {lang_desc}.{hint}"
+        )
+
+    def _build_params(
+        self,
+        languages: List[str],
+        options: Optional[BaseOCROptions],
+        *,
+        detect_only: bool = False,
+    ) -> Dict[str, Any]:
+        """Build validated RapidOCR >= 3.10 dot-notation constructor parameters."""
+        from rapidocr.utils.model_resolver import list_supported_langs
+        from rapidocr.utils.typings import LangRec, ModelType, OCRVersion, TaskType
+
+        rapid_opts = options if isinstance(options, RapidOCROptions) else None
+        raw_version = rapid_opts.ocr_version if rapid_opts else None
+        raw_det = rapid_opts.det_model_type if rapid_opts else None
+        raw_rec = rapid_opts.rec_model_type if rapid_opts else None
+        will_recognize = (not detect_only) and (rapid_opts is None or rapid_opts.use_rec)
+
+        req_det = self._parse_model_type(raw_det, "det_model_type", ModelType)
+        req_rec = self._parse_model_type(raw_rec, "rec_model_type", ModelType) if will_recognize else None
+
+        v6_sizes = (ModelType.TINY, ModelType.SMALL, ModelType.MEDIUM)
+        legacy_sizes = (ModelType.MOBILE, ModelType.SERVER)
+        req_sizes = [mt for mt in (req_det, req_rec) if mt is not None]
+
+        if raw_version is not None:
+            ocr_version = self._resolve_ocr_version(raw_version, OCRVersion)
+        else:
+            has_v6_size = any(mt in v6_sizes for mt in req_sizes)
+            has_legacy_size = any(mt in legacy_sizes for mt in req_sizes)
+            if has_v6_size and has_legacy_size:
+                raise ValueError(
+                    f"Conflicting RapidOCR model sizes: det_model_type={raw_det!r} and "
+                    f"rec_model_type={raw_rec!r}. 'tiny'/'small'/'medium' belong to PP-OCRv6; "
+                    "'mobile'/'server' belong to PP-OCRv5/PP-OCRv4."
+                )
+            if has_v6_size:
+                candidates = (OCRVersion.PPOCRV6,)
+            elif has_legacy_size:
+                candidates = (OCRVersion.PPOCRV5, OCRVersion.PPOCRV4)
+            else:
+                candidates = (OCRVersion.PPOCRV6, OCRVersion.PPOCRV5, OCRVersion.PPOCRV4)
+
+            ocr_version = candidates[0]
+            if will_recognize and languages:
+                for cand in candidates:
+                    cand_rec_mt = req_rec or (
+                        ModelType.SMALL if cand == OCRVersion.PPOCRV6 else ModelType.MOBILE
+                    )
+                    canonical, supported = self._canonical_lang_for_version(
+                        languages[0], cand, cand_rec_mt, OCRVersion, TaskType, list_supported_langs
+                    )
+                    if canonical in supported:
+                        ocr_version = cand
+                        break
+            if ocr_version != OCRVersion.PPOCRV6:
+                self.logger.info(
+                    "RapidOCR selected %s for languages=%r (det_model_type=%r, rec_model_type=%r).",
+                    ocr_version.value,
+                    languages,
+                    raw_det,
+                    raw_rec,
+                )
+
+        det_mt = self._check_model_type_for_version(
+            req_det, ocr_version, "det_model_type", ModelType, OCRVersion
+        )
+
+        params: Dict[str, Any] = {}
+        if raw_version is not None or ocr_version != OCRVersion.PPOCRV6:
+            params["Det.ocr_version"] = ocr_version
+        if raw_det is not None or ocr_version != OCRVersion.PPOCRV6:
+            params["Det.model_type"] = det_mt
+
+        if not will_recognize:
+            params["Global.use_cls"] = False
+            params["Global.use_rec"] = False
+            return params
+
+        rec_mt = self._check_model_type_for_version(
+            req_rec, ocr_version, "rec_model_type", ModelType, OCRVersion
+        )
+        if raw_version is not None or ocr_version != OCRVersion.PPOCRV6:
+            params["Rec.ocr_version"] = ocr_version
+        if raw_rec is not None or ocr_version != OCRVersion.PPOCRV6:
+            params["Rec.model_type"] = rec_mt
+
+        if languages:
+            lang_val = self._resolve_rec_language(
+                languages[0],
+                ocr_version,
+                rec_mt,
+                LangRec,
+                OCRVersion,
+                TaskType,
+                list_supported_langs,
+            )
+            params["Rec.lang_type"] = lang_val
+            self.logger.info(
+                "RapidOCR using rec language: %s (%s/%s)",
+                lang_val.value if hasattr(lang_val, "value") else lang_val,
+                ocr_version.value,
+                rec_mt.value,
+            )
+
+        return params
+
+    def process_image(
+        self,
+        images: Union[Image.Image, List[Image.Image]],
+        languages: Optional[List[str]] = None,
+        min_confidence: Optional[float] = None,
+        device: Optional[str] = None,
+        detect_only: bool = False,
+        options: Optional[BaseOCROptions] = None,
+    ) -> Union[List[Dict[str, Any]], List[List[Dict[str, Any]]]]:
+        will_recognize = (not detect_only) and (
+            not isinstance(options, RapidOCROptions) or options.use_rec
+        )
+        if self._initialized and will_recognize and not self._rec_initialized:
+            self._initialized = False
+        self._pending_detect_only = detect_only
+        try:
+            return super().process_image(
+                images,
+                languages=languages,
+                min_confidence=min_confidence,
+                device=device,
+                detect_only=detect_only,
+                options=options,
+            )
+        finally:
+            self._pending_detect_only = False
+
     def _initialize_model(
-        self, languages: List[str], device: str, options: Optional[BaseOCROptions]
+        self,
+        languages: List[str],
+        device: str,
+        options: Optional[BaseOCROptions],
+        *,
+        detect_only: bool = False,
     ):
         """Initialize RapidOCR engine."""
         if device not in ("cpu",):
@@ -76,43 +437,22 @@ class RapidOCREngine(OCREngine):
             raise ImportError("RapidOCR library is not installed or available.")
 
         from rapidocr import RapidOCR
-        from rapidocr.utils.typings import LangRec
 
         self.logger.info("Initializing RapidOCR engine...")
 
         if options and isinstance(options, RapidOCROptions) and options.config_path:
             self._engine = RapidOCR(config_path=options.config_path)
+            self._rec_initialized = True
             self.logger.info("RapidOCR initialized with custom config: %s", options.config_path)
             return
 
-        # Build dot-notation params for RapidOCR constructor
-        params = {}
-        if options and isinstance(options, RapidOCROptions):
-            if options.det_model_type != "mobile":
-                params["Det.model_type"] = options.det_model_type
-            if options.rec_model_type != "mobile":
-                params["Rec.model_type"] = options.rec_model_type
-
-        # Map languages to RapidOCR recognition model
-        if languages:
-            lang_key = languages[0].lower().strip()
-            mapped = self._LANG_MAP.get(lang_key)
-            if mapped:
-                lang_enum = getattr(LangRec, mapped, None)
-                if lang_enum is not None:
-                    params["Rec.lang_type"] = lang_enum
-                    self.logger.info("RapidOCR using rec language: %s", mapped)
-            elif lang_key != "en":
-                self.logger.warning(
-                    "RapidOCR: language '%s' not mapped; using default (Chinese). " "Available: %s",
-                    lang_key,
-                    sorted(self._LANG_MAP.keys()),
-                )
-
-        if params:
-            self._engine = RapidOCR(params=params)
-        else:
-            self._engine = RapidOCR()
+        effective_detect_only = detect_only or self._pending_detect_only
+        will_recognize = (not effective_detect_only) and (
+            not isinstance(options, RapidOCROptions) or options.use_rec
+        )
+        params = self._build_params(languages, options, detect_only=effective_detect_only)
+        self._engine = RapidOCR(params=params) if params else RapidOCR()
+        self._rec_initialized = will_recognize
 
         self.logger.info("RapidOCR engine initialized successfully.")
 

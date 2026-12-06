@@ -604,7 +604,7 @@ class TestExtractWithCitationsMock:
             }
         )
 
-        result = page.extract(SimpleSchema, client=mock_client, citations=True)
+        result = page.extract(SimpleSchema, client=mock_client, model="test-model", citations=True)
 
         assert isinstance(result, StructuredDataResult)
         assert result.success
@@ -640,7 +640,7 @@ class TestExtractWithCitationsMock:
             }
         )
 
-        result = page.extract(SimpleSchema, client=mock_client, citations=True)
+        result = page.extract(SimpleSchema, client=mock_client, model="test-model", citations=True)
 
         assert list(result["name"].citations) == [region]
         pdf.close()
@@ -659,7 +659,7 @@ class TestExtractWithCitationsMock:
             }
         )
 
-        result = page.extract(SimpleSchema, client=mock_client)
+        result = page.extract(SimpleSchema, client=mock_client, model="test-model")
         assert isinstance(result, StructuredDataResult)
         assert result.name == "Test"
         assert result.age == "25"
@@ -681,7 +681,7 @@ class TestExtractWithCitationsMock:
             }
         )
 
-        result1 = page.extract(SimpleSchema, client=mock_client)
+        result1 = page.extract(SimpleSchema, client=mock_client, model="test-model")
         result2 = page.extracted()
 
         assert result2 is result1
@@ -702,7 +702,7 @@ class TestExtractWithCitationsMock:
             }
         )
 
-        result = page.extract(SimpleSchema, client=mock_client)
+        result = page.extract(SimpleSchema, client=mock_client, model="test-model")
         assert result.to_dict() == {"name": "Alice", "age": "30"}
         pdf.close()
 
@@ -720,7 +720,7 @@ class TestExtractWithCitationsMock:
             }
         )
 
-        result = page.extract(SimpleSchema, client=mock_client)
+        result = page.extract(SimpleSchema, client=mock_client, model="test-model")
         fields = dict(result.items())
         assert "name" in fields and "age" in fields
         assert fields["name"].value == "Alice"

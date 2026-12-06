@@ -59,6 +59,37 @@ def get_default_client() -> Tuple[Optional[Any], Optional[str]]:
         return _default_client, _default_model
 
 
+def get_default_model() -> Optional[str]:
+    """Return the default model configured via :func:`set_default_client`, or ``None``."""
+    _, model = get_default_client()
+    return model
+
+
+def resolve_model(model: Optional[str] = None, *, param_name: str = "model") -> str:
+    """Resolve a model name from an explicit argument or the configured default.
+
+    Resolution order:
+    1. Explicit non-empty ``model`` passed by the caller.
+    2. Default model configured via :func:`set_default_client`.
+    3. Raise :class:`ValueError` with instructions to pass ``model=`` or call
+       ``natural_pdf.set_default_client(client, model=...)``.
+    """
+    if isinstance(model, str):
+        model = model.strip() or None
+    if model:
+        return model
+    default_model = get_default_model()
+    if isinstance(default_model, str):
+        default_model = default_model.strip() or None
+    if default_model:
+        return default_model
+    raise ValueError(
+        f"{param_name}= is required when no default model is configured. "
+        f"Pass {param_name}=... explicitly or configure a default model with "
+        "natural_pdf.set_default_client(client, model=...)."
+    )
+
+
 _suppress_defaults = threading.local()
 
 

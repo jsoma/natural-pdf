@@ -393,13 +393,12 @@ class ExtractionService:
         default_client, default_model = vlm_client.get_default_client()
         if client is not None:
             # Explicit client wins; backfill the model from the default only
-            # when none was given.
-            if model is None:
-                model = default_model
+            # when none was given, and fail fast if neither is configured.
+            model = vlm_client.resolve_model(model, param_name="model")
         elif model is None:
             if default_client is not None:
                 client = default_client
-                model = default_model
+                model = vlm_client.resolve_model(default_model, param_name="model")
             else:
                 model = DEFAULT_VLM_MODEL
         # else: explicit model with no client -> local inference.

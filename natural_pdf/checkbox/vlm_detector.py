@@ -55,10 +55,12 @@ class VLMCheckboxDetector(CheckboxDetector):
             )
             return []
 
+        from natural_pdf.core.vlm_client import resolve_model
+
+        model_name = resolve_model(opts.model_name, param_name="model_name")
+
         prompt = self._build_prompt(image.size, opts)
         messages = self._build_messages(image, prompt)
-
-        model_name = opts.model_name
 
         if use_structured:
             return self._detect_structured(messages, client, model_name, opts)

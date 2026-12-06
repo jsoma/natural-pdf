@@ -7,12 +7,10 @@ from typing import Any, Dict, List, Optional, Type
 from PIL import Image
 from pydantic import BaseModel
 
+from natural_pdf.core.vlm_client import resolve_model
 from natural_pdf.extraction.result import StructuredDataResult
 
 logger = logging.getLogger(__name__)
-
-DEFAULT_TEXT_MODEL = "gpt-4o-mini"
-DEFAULT_VISION_MODEL = "gpt-4o"
 
 # Typographic → ASCII replacements.  Some LLM providers (notably Gemini)
 # intermittently mangle smart-quote / em-dash UTF-8 sequences, returning
@@ -139,7 +137,7 @@ def extract_structured_data(
                 "Apply to individual pages or regions instead."
             )
 
-    selected_model = model or (DEFAULT_VISION_MODEL if using == "vision" else DEFAULT_TEXT_MODEL)
+    selected_model = resolve_model(model, param_name="model")
     messages = _prepare_llm_messages(content, prompt, using, schema)
 
     logger.debug(

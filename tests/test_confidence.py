@@ -593,7 +593,7 @@ class TestExtractWithConfidenceMock:
             {"name": "Jungle Health", "name_confidence": 5, "age": "1905", "age_confidence": 3}
         )
 
-        result = page.extract(SimpleSchema, client=mock_client, confidence=True)
+        result = page.extract(SimpleSchema, client=mock_client, model="test-model", confidence=True)
 
         assert isinstance(result, StructuredDataResult)
         assert result.success
@@ -618,7 +618,7 @@ class TestExtractWithConfidenceMock:
             self._mock_completion({"name_confidence": 5, "age_confidence": 3}),
         ]
 
-        result = page.extract(SimpleSchema, client=mock_client, confidence=True, multipass=True)
+        result = page.extract(SimpleSchema, client=mock_client, model="test-model", confidence=True, multipass=True)
 
         assert result.success
         assert result["name"].confidence == 5
@@ -638,7 +638,7 @@ class TestExtractWithConfidenceMock:
             {"name": "Jungle Health", "age": "1905"},
         )
 
-        result = page.extract(SimpleSchema, client=mock_client)
+        result = page.extract(SimpleSchema, client=mock_client, model="test-model")
 
         assert result.success
         assert result["name"].confidence is None
@@ -663,7 +663,7 @@ class TestExtractWithConfidenceMock:
             }
         )
 
-        result = page.extract(SimpleSchema, client=mock_client, confidence=levels)
+        result = page.extract(SimpleSchema, client=mock_client, model="test-model", confidence=levels)
 
         assert result.success
         assert result["name"].confidence == "high"
@@ -695,7 +695,7 @@ class TestExtractWithConfidenceMock:
             }
         )
 
-        result = page.extract(SimpleSchema, client=mock_client, citations=True, confidence=True)
+        result = page.extract(SimpleSchema, client=mock_client, model="test-model", citations=True, confidence=True)
 
         assert result.success
         assert result["name"].confidence == 5
@@ -728,7 +728,12 @@ class TestExtractWithConfidenceMock:
         ]
 
         result = page.extract(
-            SimpleSchema, client=mock_client, citations=True, confidence=True, multipass=True
+            SimpleSchema,
+            client=mock_client,
+            model="test-model",
+            citations=True,
+            confidence=True,
+            multipass=True,
         )
 
         assert result.success
@@ -747,7 +752,7 @@ class TestExtractWithConfidenceMock:
             {"name": "Jungle Health", "name_confidence": 4, "age": "1905", "age_confidence": 3}
         )
 
-        result = page.extract(SimpleSchema, client=mock_client, using="vision", confidence=True)
+        result = page.extract(SimpleSchema, client=mock_client, model="test-model", using="vision", confidence=True)
 
         assert result.success
         assert result["name"].confidence == 4
@@ -767,7 +772,7 @@ class TestExtractWithConfidenceMock:
         ]
 
         with pytest.warns(RuntimeWarning, match="Structured metadata.*LLM error on meta pass"):
-            result = page.extract(SimpleSchema, client=mock_client, confidence=True, multipass=True)
+            result = page.extract(SimpleSchema, client=mock_client, model="test-model", confidence=True, multipass=True)
 
         assert result.success
         assert result.name == "Jungle Health"
@@ -849,6 +854,7 @@ class TestExtractWithConfidenceMock:
                 result = page.extract(
                     SimpleSchema,
                     client=mock_client,
+                    model="test-model",
                     citations=True,
                     confidence=True,
                     multipass=True,
@@ -876,6 +882,7 @@ class TestExtractWithConfidenceMock:
         result = page.extract(
             SimpleSchema,
             client=mock_client,
+            model="test-model",
             instructions="Focus on header text only.",
         )
 
@@ -898,7 +905,7 @@ class TestExtractWithConfidenceMock:
             {"name": "Jungle Health", "age": "1905"},
         )
 
-        result = page.extract(SimpleSchema, client=mock_client)
+        result = page.extract(SimpleSchema, client=mock_client, model="test-model")
 
         assert result.success
         assert result["name"].confidence is None
@@ -924,7 +931,7 @@ class TestExtractWithConfidenceMock:
             }
         )
 
-        result = page.extract(InvoiceSchema, client=mock_client, confidence=True)
+        result = page.extract(InvoiceSchema, client=mock_client, model="test-model", confidence=True)
 
         assert result.success
         assert result.date is None
@@ -1014,7 +1021,7 @@ class TestClampConfidences:
         )
 
         with caplog.at_level(logging.WARNING):
-            result = page.extract(SimpleSchema, client=mock_client, confidence=True)
+            result = page.extract(SimpleSchema, client=mock_client, model="test-model", confidence=True)
 
         assert result.success
         assert result["name"].confidence == 5  # clamped from 7 to max=5

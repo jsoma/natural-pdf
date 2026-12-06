@@ -409,7 +409,7 @@ class TestOptionsHierarchy:
 
     def test_vlm_options_defaults(self):
         opts = VLMCheckboxOptions()
-        assert opts.model_name == "gemini-2.0-flash"
+        assert opts.model_name is None
 
 
 # ============================================================

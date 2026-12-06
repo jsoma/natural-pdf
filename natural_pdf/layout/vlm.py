@@ -54,18 +54,24 @@ class VLMLayoutDetector(LayoutDetector):
         has_transformers = importlib.util.find_spec("transformers") is not None
         return has_openai or has_transformers
 
+    def _resolve_model_name(self, options: VLMLayoutOptions) -> str:
+        """Resolve model name: explicit options.model_name -> default client model -> error."""
+        from natural_pdf.core.vlm_client import resolve_model
+
+        return resolve_model(options.model_name, param_name="model")
+
     def _get_cache_key(self, options: BaseLayoutOptions) -> str:
-        """Generate cache key based on model name."""
+        """Generate cache key based on resolved model name."""
         options, _ = validate_option_type(options, VLMLayoutOptions, "VLMLayoutDetector")
 
-        model_key = options.model_name
+        model_key = self._resolve_model_name(options)
         return f"{self.__class__.__name__}_{model_key}"
 
     def _load_model_from_options(self, options: BaseLayoutOptions) -> str:
-        """Validate options and return the model name."""
+        """Validate options and return the resolved model name."""
         if not isinstance(options, VLMLayoutOptions):
             raise TypeError("Incorrect options type provided for VLM model loading.")
-        return options.model_name
+        return self._resolve_model_name(options)
 
     def _resolve_client(self, options: "VLMLayoutOptions"):
         """Resolve client using fallback chain: explicit -> default -> None.

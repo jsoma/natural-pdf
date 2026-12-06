@@ -273,7 +273,8 @@ class TestInitKeys:
     def test_rapidocr_options(self):
         opts = RapidOCROptions()
         key = opts._init_key()
-        assert "mobile" in key
+        assert "det_model_type" in key
+        assert "ocr_version" in key
 
     def test_rapidocr_different_model_type(self):
         opts1 = RapidOCROptions(det_model_type="mobile")

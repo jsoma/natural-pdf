@@ -48,8 +48,9 @@ class TestRapidOCROptions:
 
     def test_default_options(self):
         opts = RapidOCROptions()
-        assert opts.det_model_type == "mobile"
-        assert opts.rec_model_type == "mobile"
+        assert opts.ocr_version is None
+        assert opts.det_model_type is None
+        assert opts.rec_model_type is None
         assert opts.box_thresh is None
         assert opts.use_det is True
         assert opts.use_cls is True

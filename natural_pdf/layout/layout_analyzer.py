@@ -152,7 +152,14 @@ class LayoutAnalyzer:
 
             # Separate VLM-only arguments from engine-specific kwargs so they
             # do not leak into non-VLM engine extra_args.
-            model_name_kwarg = kwargs.pop("model_name", None) or kwargs.pop("model", None)
+            raw_model_name = kwargs.pop("model_name", None)
+            raw_model = kwargs.pop("model", None)
+            if raw_model is not None and raw_model_name is not None and raw_model != raw_model_name:
+                raise ValueError(
+                    "Pass either 'model' or 'model_name' to analyze_layout(), not conflicting values "
+                    f"(model={raw_model!r}, model_name={raw_model_name!r})."
+                )
+            model_name_kwarg = raw_model_name or raw_model
             languages_kwarg = kwargs.pop("languages", None)
 
             # Prepare args for constructor, prioritizing explicit args over defaults

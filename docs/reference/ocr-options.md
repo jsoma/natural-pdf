@@ -153,14 +153,15 @@ Used by engine(s): `paddlevl`.
 
 ## `RapidOCROptions`
 
-Specific options for the RapidOCR engine. RapidOCR uses PaddleOCR models converted to ONNX format, providing the same accuracy with simpler installation (~15MB vs ~500MB).
+Specific options for the RapidOCR engine (RapidOCR >= 3.10). RapidOCR runs PaddleOCR models via ONNX Runtime without requiring PaddlePaddle. Models are downloaded on first use. RapidOCR 3.10 defaults to ``PP-OCRv6`` with ``"small"`` models (available sizes: ``"tiny"``, ``"small"``, ``"medium"``). Earlier versions (``"PP-OCRv5"``, ``"PP-OCRv4"``) use ``"mobile"`` and ``"server"`` model types and include recognition models for scripts not covered by ``PP-OCRv6`` (such as Korean, Cyrillic, Arabic, and Devanagari).
 
 Used by engine(s): `rapidocr`.
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `det_model_type` | `str` | `'mobile'` | "mobile" or "server" |
-| `rec_model_type` | `str` | `'mobile'` | "mobile" or "server" |
+| `ocr_version` | `Optional[str]` | `None` | "PP-OCRv6" (default), "PP-OCRv5", or "PP-OCRv4" |
+| `det_model_type` | `Optional[str]` | `None` | PP-OCRv6: "tiny"/"small"/"medium"; v5/v4: "mobile"/"server" |
+| `rec_model_type` | `Optional[str]` | `None` | PP-OCRv6: "tiny"/"small"/"medium"; v5/v4: "mobile"/"server" |
 | `config_path` | `Optional[str]` | `None` | Path to custom config.yaml |
 | `use_det` | `bool` | `True` |  |
 | `use_cls` | `bool` | `True` |  |

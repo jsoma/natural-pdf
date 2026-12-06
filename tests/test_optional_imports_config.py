@@ -68,7 +68,8 @@ def test_public_runtime_extras_contract():
     extras = _load_optional_extras()
 
     assert {"ai", "export", "paddle", "all"} <= set(extras)
-    assert "rapidocr" in extras["ai"]
+    assert any(req.startswith("rapidocr") for req in extras["ai"])
+    assert "rapidocr>=3.10,<4" in extras["ai"]
     assert "easyocr" not in extras["ai"]
     assert any(req.startswith("mlx-vlm;") for req in extras["ai"])
     assert "mlx" not in extras

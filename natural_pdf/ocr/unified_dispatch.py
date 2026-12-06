@@ -757,6 +757,8 @@ def _run_classic(
         )
 
     init_key = options._init_key() if options is not None else ""
+    if detect_only and init_key is not None and engine_name == "rapidocr":
+        init_key = f"{init_key}|detect_only=1"
 
     def factory():
         instance = _instantiate_provider(entry.provider, context=context, options=options)
@@ -769,7 +771,14 @@ def _run_classic(
                 )
             initialize = getattr(instance, "_initialize_model", None)
             if callable(initialize):
-                initialize(list(effective_languages), effective_device, options)
+                init_kwargs: Dict[str, Any] = {}
+                if detect_only:
+                    try:
+                        if "detect_only" in signature(initialize).parameters:
+                            init_kwargs["detect_only"] = True
+                    except (TypeError, ValueError):
+                        pass
+                initialize(list(effective_languages), effective_device, options, **init_kwargs)
                 if hasattr(instance, "_initialized"):
                     instance._initialized = True
         except BaseException:

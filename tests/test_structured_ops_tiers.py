@@ -78,7 +78,7 @@ class TestTier1:
     def test_tier1_success(self):
         instance = SimpleSchema(answer="hello")
         client = _make_client(tier1_result=instance)
-        result = extract_structured_data(content="test", schema=SimpleSchema, client=client)
+        result = extract_structured_data(content="test", schema=SimpleSchema, client=client, model="test-model")
         assert result.success is True
         assert result.data.answer == "hello"
 
@@ -88,7 +88,7 @@ class TestTier1:
             tier2_result='{"answer": "from-tier2"}',
         )
         # Default _make_client sets client.beta = None (no Tier 1)
-        result = extract_structured_data(content="test", schema=SimpleSchema, client=client)
+        result = extract_structured_data(content="test", schema=SimpleSchema, client=client, model="test-model")
         assert result.success is True
         assert result.data.answer == "from-tier2"
 
@@ -98,25 +98,25 @@ class TestTier1:
             tier1_error=AttributeError("bad response shape"),
         )
         with pytest.raises(AttributeError, match="bad response shape"):
-            extract_structured_data(content="test", schema=SimpleSchema, client=client)
+            extract_structured_data(content="test", schema=SimpleSchema, client=client, model="test-model")
 
     def test_tier1_connection_error_reraises(self):
         """ConnectionError should NOT be swallowed — re-raise immediately."""
         client = _make_client(tier1_error=ConnectionError("refused"))
         with pytest.raises(ConnectionError, match="refused"):
-            extract_structured_data(content="test", schema=SimpleSchema, client=client)
+            extract_structured_data(content="test", schema=SimpleSchema, client=client, model="test-model")
 
     def test_tier1_timeout_error_reraises(self):
         """TimeoutError should NOT be swallowed — re-raise immediately."""
         client = _make_client(tier1_error=TimeoutError("timed out"))
         with pytest.raises(TimeoutError, match="timed out"):
-            extract_structured_data(content="test", schema=SimpleSchema, client=client)
+            extract_structured_data(content="test", schema=SimpleSchema, client=client, model="test-model")
 
 
 class TestTier2:
     def test_tier2_success(self):
         client = _make_client(tier2_result='{"answer": "tier2-ok"}')
-        result = extract_structured_data(content="test", schema=SimpleSchema, client=client)
+        result = extract_structured_data(content="test", schema=SimpleSchema, client=client, model="test-model")
         assert result.success is True
         assert result.data.answer == "tier2-ok"
 
@@ -126,7 +126,7 @@ class TestTier2:
             tier2_result="not valid json {{{",
             tier3_result='{"answer": "from-tier3"}',
         )
-        result = extract_structured_data(content="test", schema=SimpleSchema, client=client)
+        result = extract_structured_data(content="test", schema=SimpleSchema, client=client, model="test-model")
         assert result.success is True
         assert result.data.answer == "from-tier3"
 
@@ -134,7 +134,7 @@ class TestTier2:
         """ConnectionError in Tier 2 should re-raise."""
         client = _make_client(tier2_error=ConnectionError("refused"))
         with pytest.raises(ConnectionError, match="refused"):
-            extract_structured_data(content="test", schema=SimpleSchema, client=client)
+            extract_structured_data(content="test", schema=SimpleSchema, client=client, model="test-model")
 
 
 class TestTier3:
@@ -143,7 +143,7 @@ class TestTier3:
             tier2_error=TypeError("no json_object"),
             tier3_result='{"answer": "tier3-ok"}',
         )
-        result = extract_structured_data(content="test", schema=SimpleSchema, client=client)
+        result = extract_structured_data(content="test", schema=SimpleSchema, client=client, model="test-model")
         assert result.success is True
         assert result.data.answer == "tier3-ok"
 
@@ -153,7 +153,7 @@ class TestTier3:
             tier2_error=TypeError("no json_object"),
             tier3_result="This is not JSON at all, just random text",
         )
-        result = extract_structured_data(content="test", schema=SimpleSchema, client=client)
+        result = extract_structured_data(content="test", schema=SimpleSchema, client=client, model="test-model")
         assert result.success is False
         assert result.raw_output == "This is not JSON at all, just random text"
 
@@ -164,7 +164,7 @@ class TestTier3:
             tier3_error=ConnectionError("refused"),
         )
         with pytest.raises(ConnectionError, match="refused"):
-            extract_structured_data(content="test", schema=SimpleSchema, client=client)
+            extract_structured_data(content="test", schema=SimpleSchema, client=client, model="test-model")
 
     def test_all_tiers_fail(self):
         """When everything fails, result should have success=False."""
@@ -172,6 +172,6 @@ class TestTier3:
             tier2_error=TypeError("no json_object"),
             tier3_error=RuntimeError("total failure"),
         )
-        result = extract_structured_data(content="test", schema=SimpleSchema, client=client)
+        result = extract_structured_data(content="test", schema=SimpleSchema, client=client, model="test-model")
         assert result.success is False
         assert "All structured output tiers failed" in result.error_message

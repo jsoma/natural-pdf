@@ -74,6 +74,6 @@ class DefaultCheckboxOptions(OnnxCheckboxOptions):
 class VLMCheckboxOptions(BaseCheckboxOptions):
     """Options for VLM-based checkbox detection."""
 
-    model_name: str = "gemini-2.0-flash"
+    model_name: Optional[str] = None
     client: Optional[Any] = None
     languages: Optional[List[str]] = None

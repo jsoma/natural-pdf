@@ -13,7 +13,7 @@ from natural_pdf.engine_provider import get_provider
 
 from .base import DetectionContext
 from .checkbox_manager import get_options_class_for_engine
-from .checkbox_options import BaseCheckboxOptions
+from .checkbox_options import BaseCheckboxOptions, VLMCheckboxOptions
 from .classifier import CheckboxClassifier
 
 logger = logging.getLogger(__name__)
@@ -79,6 +79,20 @@ class CheckboxAnalyzer:
             limit = getattr(final_options, "limit", None)
 
         logger.info("Detecting checkboxes (engine=%s)", engine_name)
+
+        # Validate VLM model configuration before removing existing regions or
+        # invoking engines so misconfiguration raises without erasing prior
+        # results or interfering with _try_engine's fallback behavior.
+        if engine_name.lower() == "vlm" or isinstance(final_options, VLMCheckboxOptions):
+            from natural_pdf.core.vlm_client import resolve_model
+
+            resolved_model = resolve_model(
+                getattr(final_options, "model_name", None), param_name="model"
+            )
+            if isinstance(final_options, VLMCheckboxOptions) and (
+                resolved_model != final_options.model_name
+            ):
+                final_options = dataclasses.replace(final_options, model_name=resolved_model)
 
         # Remove old checkbox regions before detection so their alt_text
         # doesn't interfere with the text-rejection filter on new candidates.
@@ -210,6 +224,13 @@ class CheckboxAnalyzer:
                 options = opts_class(**override_fields)
             except TypeError:
                 pass
+
+        if isinstance(options, VLMCheckboxOptions):
+            from natural_pdf.core.vlm_client import resolve_model
+
+            resolved_model = resolve_model(options.model_name, param_name="model")
+            if resolved_model != options.model_name:
+                options = dataclasses.replace(options, model_name=resolved_model)
 
         # Build detection context
         if engine_name == "vector":
@@ -450,6 +471,16 @@ class CheckboxAnalyzer:
                 overrides["classify"] = classify
             if classify_with is not None:
                 overrides["classify_with"] = classify_with
+            valid_fields = {f.name for f in dataclasses.fields(options)}
+            if "client" in kwargs and "client" in valid_fields:
+                overrides["client"] = kwargs["client"]
+            if "model_name" in kwargs and "model_name" in valid_fields:
+                overrides["model_name"] = kwargs["model_name"]
+            elif "model" in kwargs:
+                if "model_name" in valid_fields:
+                    overrides["model_name"] = kwargs["model"]
+                elif "model_repo" in valid_fields:
+                    overrides["model_repo"] = kwargs["model"]
             if overrides:
                 return dataclasses.replace(options, **overrides)
             return options
@@ -460,9 +491,25 @@ class CheckboxAnalyzer:
             base_kwargs.update(options)
         base_kwargs.update(kwargs)
 
-        # Map user-facing kwarg names to options fields
+        normalized_engine = engine.lower() if isinstance(engine, str) else None
+        opts_class = (
+            get_options_class_for_engine(normalized_engine)
+            if normalized_engine and normalized_engine != "auto"
+            else None
+        )
+        valid_fields_for_engine = (
+            {f.name for f in dataclasses.fields(opts_class)} if opts_class else set()
+        )
+
+        # Map user-facing `model` kwarg to the engine's model field (`model_name` for VLM,
+        # `model_repo` for ONNX/default).
         if "model" in base_kwargs:
-            base_kwargs["model_repo"] = base_kwargs.pop("model")
+            model_val = base_kwargs.pop("model")
+            if "model_name" in valid_fields_for_engine:
+                if not base_kwargs.get("model_name"):
+                    base_kwargs["model_name"] = model_val
+            else:
+                base_kwargs["model_repo"] = model_val
 
         if confidence is not None:
             base_kwargs["confidence"] = confidence
@@ -476,19 +523,16 @@ class CheckboxAnalyzer:
             base_kwargs["classify_with"] = classify_with
 
         # If engine specified, try to use its options class
-        if engine and engine != "auto":
-            opts_class = get_options_class_for_engine(engine)
-            if opts_class:
-                # Filter kwargs to only valid fields for this class
-                valid_fields = {f.name for f in dataclasses.fields(opts_class)}
-                filtered = {k: v for k, v in base_kwargs.items() if k in valid_fields}
-                extra = {k: v for k, v in base_kwargs.items() if k not in valid_fields}
-                if extra:
-                    filtered["extra_args"] = extra
-                try:
-                    return opts_class(**filtered)
-                except TypeError:
-                    pass
+        if opts_class:
+            # Filter kwargs to only valid fields for this class
+            filtered = {k: v for k, v in base_kwargs.items() if k in valid_fields_for_engine}
+            extra = {k: v for k, v in base_kwargs.items() if k not in valid_fields_for_engine}
+            if extra:
+                filtered["extra_args"] = extra
+            try:
+                return opts_class(**filtered)
+            except TypeError:
+                pass
 
         return BaseCheckboxOptions(
             **{

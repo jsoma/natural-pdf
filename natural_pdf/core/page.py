@@ -2172,11 +2172,18 @@ class Page(
         exclude_classes: Optional[List[str]] = None,
         device: Optional[str] = None,
         existing: str = "replace",
+        model: Optional[str] = None,
         model_name: Optional[str] = None,
         client: Optional[Any] = None,
         show_progress: Optional[bool] = None,
     ) -> Any:
         """Delegate layout analysis to the configured layout service."""
+        if model is not None and model_name is not None and model != model_name:
+            raise ValueError(
+                "Pass either 'model' or 'model_name' to analyze_layout(), not conflicting values "
+                f"(model={model!r}, model_name={model_name!r})."
+            )
+        effective_model_name = model_name if model_name is not None else model
 
         kwargs = dict(
             options=options,
@@ -2185,7 +2192,7 @@ class Page(
             exclude_classes=exclude_classes,
             device=device,
             existing=existing,
-            model_name=model_name,
+            model_name=effective_model_name,
             client=client,
             show_progress=show_progress,
         )
