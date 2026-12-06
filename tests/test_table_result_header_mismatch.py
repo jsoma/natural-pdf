@@ -136,3 +136,10 @@ def test_inconsistent_body_column_counts():
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+def test_negative_header_indices_remove_each_selected_row_once():
+    rows = TableResult([["a", "1"], ["b", "2"], ["Name", "Qty"]])
+    assert rows.to_df(header=-1).values.tolist() == [["a", "1"], ["b", "2"]]
+    assert rows.to_df(header=[0, -1]).values.tolist() == [["b", "2"]]
+    assert TableResult([[], ["a", "1"]]).to_df().shape == (2, 2)

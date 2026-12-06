@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Test the new guides.extract_table() method."""
 
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 import pytest
 
@@ -40,7 +40,7 @@ def test_guides_extract_table_basic():
         # Verify that build_grid was called with correct parameters
         guides.build_grid.assert_called_once_with(
             target=mock_page,
-            source="guides_temp",
+            source=ANY,
             cell_padding=0.5,
             include_outer_boundaries=False,
             multi_page="auto",
@@ -95,7 +95,7 @@ def test_guides_extract_table_with_parameters():
         # Verify build_grid was called with custom parameters
         guides.build_grid.assert_called_once_with(
             target=mock_page,
-            source="guides_temp",
+            source=ANY,
             cell_padding=1.0,
             include_outer_boundaries=True,
             multi_page="auto",
@@ -190,7 +190,13 @@ def test_guides_extract_table_cleanup_on_success():
 
     mock_table_region.extract_table.return_value = TableResult([["data"]])
 
-    with patch.object(guides, "build_grid", return_value=mock_grid_result):
+    def build_grid(*, source, **kwargs):
+        for region in regions_list:
+            if region.source == "guides_temp":
+                region.source = source
+        return mock_grid_result
+
+    with patch.object(guides, "build_grid", side_effect=build_grid):
         result = guides.extract_table()
 
         # Should have called remove_element twice (for the two temp regions)
@@ -228,7 +234,13 @@ def test_guides_extract_table_cleanup_on_failure():
 
     mock_table_region.extract_table.side_effect = ValueError("Extraction failed")
 
-    with patch.object(guides, "build_grid", return_value=mock_grid_result):
+    def build_grid(*, source, **kwargs):
+        for region in regions_list:
+            if region.source == "guides_temp":
+                region.source = source
+        return mock_grid_result
+
+    with patch.object(guides, "build_grid", side_effect=build_grid):
         with pytest.raises(ValueError, match="Extraction failed"):
             guides.extract_table()
 
@@ -274,11 +286,13 @@ def test_guides_extract_table_multi_page_list():
         "regions": {"table": [mock_table_region1, mock_table_region2]}  # List of regions
     }
 
-    mock_table_region1.extract_table.return_value = TableResult([["data"]])
+    mock_table_region1.extract_table.return_value = TableResult([["header"], ["first"]])
+    mock_table_region2.extract_table.return_value = TableResult([["header"], ["second"]])
 
     with patch.object(guides, "build_grid", return_value=mock_grid_result):
         result = guides.extract_table()
 
+        assert list(result) == [["header"], ["first"], ["second"]]
         mock_table_region1.extract_table.assert_called_once()
         assert isinstance(result, TableResult)
 

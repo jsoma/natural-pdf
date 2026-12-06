@@ -323,3 +323,12 @@ def test_flow_seam_recovery_rejects_retry_that_rewrites_original_rows():
     rows = list(flow_region.extract_table(method="pdfplumber", merge_headers=False))
 
     assert rows == [["0", "0"], ["10", "20"], ["11", "21"]]
+
+
+def test_header_only_segment_after_empty_first_segment():
+    host = _flow_region_with([[], [["Name"], ["Apple"]], [["Name"]]])
+
+    def unexpected_stitch(*args):
+        raise AssertionError("header-only segment has no data row to stitch")
+
+    assert list(host.extract_table(stitch_rows=unexpected_stitch)) == [["Name"], ["Apple"]]

@@ -76,7 +76,7 @@ class Options:
         )
 
         # Table extraction defaults
-        self.tables = ConfigSection(engine="pdfplumber")
+        self.tables = ConfigSection(engine="auto")
 
         # Alt text defaults for non-text elements (checkboxes, icons, etc.)
         self.alt_text = ConfigSection(

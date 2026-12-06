@@ -3,17 +3,30 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Literal, Optional, Union
+from uuid import uuid4
 
 from natural_pdf.elements.element_collection import ElementCollection
 
-from ._grid_builder import remove_temporary_grid_regions
-from ._targets import resolve_cleanup_pages
+from ._targets import iter_page_regions, resolve_cleanup_pages
 
 if TYPE_CHECKING:
     from natural_pdf.core.page import Page
     from natural_pdf.core.page_collection import PageCollection
     from natural_pdf.elements.region import Region
     from natural_pdf.tables.result import TableResult
+
+
+def extend_table_rows(combined, result, header, skip_repeating_headers):
+    rows = list(result)
+    if (
+        combined
+        and rows
+        and header in ("first", "all")
+        and skip_repeating_headers is not False
+        and combined[0] == rows[0]
+    ):
+        rows = rows[1:]
+    combined.extend(rows)
 
 
 def extract_table_from_guides(
@@ -54,24 +67,31 @@ def extract_table_from_guides(
     if target_obj is None:
         raise ValueError("No target object available. Provide target parameter or context.")
 
+    options = dict(
+        method=method,
+        table_settings=table_settings,
+        use_ocr=use_ocr,
+        ocr_config=ocr_config,
+        text_options=text_options,
+        cell_extraction_func=cell_extraction_func,
+        cell_extract=cell_extract,
+        cell_overlap=cell_overlap,
+        cell_newlines=cell_newlines,
+        show_progress=show_progress,
+        content_filter=content_filter,
+        apply_exclusions=apply_exclusions,
+        structure_engine=structure_engine,
+    )
     if isinstance(target_obj, (PageCollection, ElementCollection, list)):
         return guides._extract_table_from_collection(
             elements=target_obj,
+            source=source,
+            cell_padding=cell_padding,
+            include_outer_boundaries=include_outer_boundaries,
+            multi_page=multi_page,
             header=header,
             skip_repeating_headers=skip_repeating_headers,
-            method=method,
-            table_settings=table_settings,
-            use_ocr=use_ocr,
-            ocr_config=ocr_config,
-            text_options=text_options,
-            cell_extraction_func=cell_extraction_func,
-            cell_extract=cell_extract,
-            cell_overlap=cell_overlap,
-            cell_newlines=cell_newlines,
-            show_progress=show_progress,
-            content_filter=content_filter,
-            apply_exclusions=apply_exclusions,
-            structure_engine=structure_engine,
+            **options,
         )
 
     cleanup_pages = resolve_cleanup_pages(target_obj)
@@ -80,25 +100,17 @@ def extract_table_from_guides(
     has_horizontals = len(guides.horizontal) > 0
 
     if (has_verticals and not has_horizontals) or (has_horizontals and not has_verticals):
-        return guides._extract_with_table_service(
+        table_result = guides._extract_with_table_service(
             target_obj,
-            method=method,
-            table_settings=table_settings,
-            use_ocr=use_ocr,
-            ocr_config=ocr_config,
-            text_options=text_options,
-            cell_extraction_func=cell_extraction_func,
-            cell_extract=cell_extract,
-            cell_overlap=cell_overlap,
-            cell_newlines=cell_newlines,
-            show_progress=show_progress,
-            content_filter=content_filter,
-            apply_exclusions=apply_exclusions,
             verticals=list(guides.vertical) if has_verticals else None,
             horizontals=list(guides.horizontal) if has_horizontals else None,
-            structure_engine=structure_engine,
+            **options,
         )
 
+        guides._assign_headers_from_rows(table_result, header)
+        return table_result
+
+    source = f"{source}_{uuid4().hex}"
     try:
         grid_result = guides.build_grid(
             target=target_obj,
@@ -114,28 +126,25 @@ def extract_table_from_guides(
                 "No table region was created from the guides. Check that you have both vertical and horizontal guides."
             )
 
-        if isinstance(table_region, list):
-            if not table_region:
-                raise ValueError("No table regions were created from the guides.")
-            table_region = table_region[0]
+        from natural_pdf.flows.region import FlowRegion
 
-        table_result = guides._extract_with_table_service(
-            table_region,
-            method=method,
-            table_settings=table_settings,
-            use_ocr=use_ocr,
-            ocr_config=ocr_config,
-            text_options=text_options,
-            cell_extraction_func=cell_extraction_func,
-            cell_extract=cell_extract,
-            cell_overlap=cell_overlap,
-            cell_newlines=cell_newlines,
-            show_progress=show_progress,
-            content_filter=content_filter,
-            apply_exclusions=apply_exclusions,
-            structure_engine=structure_engine,
-        )
+        if isinstance(table_region, FlowRegion):
+            table_region = list(table_region.constituent_regions)
+        tables = table_region if isinstance(table_region, list) else [table_region]
+        if not tables:
+            raise ValueError("No table regions were created from the guides.")
+
+        from natural_pdf.tables.result import TableResult
+
+        combined = []
+        for table in tables:
+            result = guides._extract_with_table_service(table, **options)
+            extend_table_rows(combined, result, header, skip_repeating_headers)
+        table_result = TableResult(combined)
         guides._assign_headers_from_rows(table_result, header)
         return table_result
     finally:
-        remove_temporary_grid_regions(cleanup_pages, source=source)
+        for page in cleanup_pages:
+            for region in iter_page_regions(page):
+                if region.source == source:
+                    page.remove_element(region, element_type="regions")

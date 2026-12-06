@@ -15,6 +15,13 @@
 
 ### Fixes
 
+- `extract_table()` now tries the auto engine by default, including its text-based
+  fallback for unruled tables. Pass `method="pdfplumber"` for the previous engine.
+- Guides now retain per-page rows, extraction settings and saved grids when
+  extracting across pages. Repeated headers can be kept with
+  `skip_repeating_headers=False`. Flow tables handle empty and header-only segments,
+  and negative DataFrame header indices remove the selected row exactly once.
+
 - Pages with a CropBox, a MediaBox that does not start at (0, 0), or a
   `/Rotate` now use one coordinate frame (`natural_pdf.core.page_frame.PageFrame`)
   for OCR placement, highlights, `show()`/`render()`, crops, `page.rotate()`

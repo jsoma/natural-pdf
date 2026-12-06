@@ -135,61 +135,23 @@ class FlowGuideAdapter:
         if axis_key not in {"vertical", "horizontal"}:
             raise ValueError("axis must be 'vertical' or 'horizontal'")
 
-        normalized = {
-            region: [float(value) for value in region_values.get(region, [])]
-            for region in self._regions
-        }
-
-        aggregated: List[float] = []
-        if append:
-            unified_attr, _, _, _, _ = self._axis_metadata(axis_key)
-            existing = getattr(self._guides, unified_attr, [])
-            aggregated.extend(coord for coord, _ in existing)
-
-        for coords in normalized.values():
-            aggregated.extend(coords)
-
-        self.set_axis_coordinates(axis_key, aggregated)
-
-    def set_axis_coordinates(
-        self,
-        axis: str,
-        coordinates: Sequence[float],
-    ) -> None:
-        """Update a single axis from a unified coordinate list."""
-        axis_key = axis.lower()
-        if axis_key not in {"vertical", "horizontal"}:
-            raise ValueError("axis must be 'vertical' or 'horizontal'")
-
-        unified_attr, cache_attr, axis_list, start_idx, end_idx = self._axis_metadata(axis_key)
-        unique_coords = sorted({float(coord) for coord in coordinates})
-
-        new_unified: List[Tuple[float, Region]] = []
-        for coord in unique_coords:
-            for region in self._regions:
-                bounds = getattr(region, "bbox", None)
-                if not bounds:
-                    continue
-                start = bounds[start_idx]
-                end = bounds[end_idx]
-                if start <= coord <= end:
-                    new_unified.append((float(coord), region))
-                    break
-
-        setattr(self._guides, unified_attr, new_unified)
-        setattr(self._guides, cache_attr, None)
-        axis_list._set_data_direct(unique_coords)
-
+        unified_attr, cache_attr, axis_list, start, end = self._axis_metadata(axis_key)
+        unified = []
         for region in self._regions:
-            verticals, horizontals = self._guides._flow_guides.get(region, ([], []))
-            if axis_key == "vertical":
-                verticals = [coord for coord, r in new_unified if r == region]
-            else:
-                horizontals = [coord for coord, r in new_unified if r == region]
-            self._guides._flow_guides[region] = (
-                sorted(verticals),
-                sorted(horizontals),
+            verticals, horizontals = self._guides._flow_guides[region]
+            coords = verticals if axis_key == "vertical" else horizontals
+            values = self._clip_axis(
+                region_values.get(region, ()), region.bbox[start], region.bbox[end]
             )
+            coords[:] = sorted(set(coords + values if append else values))
+            unified.extend((coord, region) for coord in coords)
+
+        setattr(self._guides, unified_attr, unified)
+        setattr(self._guides, cache_attr, None)
+        axis_list._set_data_direct(sorted({coord for coord, _ in unified}))
+
+    def set_axis_coordinates(self, axis: str, coordinates: Sequence[float]) -> None:
+        self.update_axis_from_regions(axis, {region: coordinates for region in self._regions})
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -200,8 +162,8 @@ class FlowGuideAdapter:
             bounds = getattr(region, "bbox", None)
             if not bounds:
                 continue
-            verticals = self._clip_axis(self.vertical_coords, bounds[0], bounds[2])
-            horizontals = self._clip_axis(self.horizontal_coords, bounds[1], bounds[3])
+            verticals = self._guides._flow_guides[region][0]
+            horizontals = self._guides._flow_guides[region][1]
             verticals = self._ensure_bounds(verticals, bounds[0], bounds[2])
             horizontals = self._ensure_bounds(horizontals, bounds[1], bounds[3])
             if len(verticals) < 2 or len(horizontals) < 2:
@@ -253,7 +215,7 @@ class FlowGuideAdapter:
         for idx in range(len(region_grids) - 1):
             region_a = region_grids[idx].region
             boundary = region_a.bottom
-            has_boundary = self._has_boundary(self.horizontal_coords, boundary)
+            has_boundary = self._has_boundary(self._guides._flow_guides[region_a][1], boundary)
 
             if has_boundary or not page_rows[idx] or not page_rows[idx + 1]:
                 continue
@@ -281,7 +243,7 @@ class FlowGuideAdapter:
         for idx in range(len(region_grids) - 1):
             region_a = region_grids[idx].region
             boundary = region_a.x1
-            has_boundary = self._has_boundary(self.vertical_coords, boundary)
+            has_boundary = self._has_boundary(self._guides._flow_guides[region_a][0], boundary)
             if has_boundary or not page_columns[idx] or not page_columns[idx + 1]:
                 continue
             self._merge_column_boundary(page_columns, page_cells, idx, source)
@@ -504,7 +466,11 @@ class FlowGuideAdapter:
             self._guides._flow_guides = {}
             flow_guides = self._guides._flow_guides
         for region in self._regions:
-            flow_guides.setdefault(region, ([], []))
+            if region not in flow_guides:
+                flow_guides[region] = (
+                    self._clip_axis(self.vertical_coords, region.x0, region.x1),
+                    self._clip_axis(self.horizontal_coords, region.top, region.bottom),
+                )
 
     def _axis_metadata(self, axis: str):
         if axis == "vertical":

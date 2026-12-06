@@ -149,9 +149,16 @@ class TableService:
                     candidate_cells = [
                         c
                         for c in host.page.find_all(
-                            "region[type=table_cell]", apply_exclusions=False
+                            (
+                                "region[type=table_cell_fragment]"
+                                if host_region_type == "table_fragment"
+                                else "region[type=table_cell]"
+                            ),
+                            apply_exclusions=False,
                         )
-                        if intersects and intersects(c)
+                        if (host_region_type != "table_fragment" or c.page is host.page)
+                        and intersects
+                        and intersects(c)
                     ]
                 except Exception:
                     candidate_cells = []
@@ -577,7 +584,7 @@ class TableService:
                         rows = recovered
 
             if merge_headers is None:
-                if idx == 0:
+                if header_row is None:
                     header_row = list(rows[0])
                 elif header_row is not None:
                     repeated = _detect_repeated_header(rows)
@@ -588,13 +595,13 @@ class TableService:
                     if True in auto_repeat_states and False in auto_repeat_states:
                         raise ValueError("Inconsistent header pattern detected across segments.")
             elif merge_headers:
-                if idx == 0:
+                if header_row is None:
                     header_row = list(rows[0])
                 else:
                     explicit_warning_pending = True
                     rows = rows[1:]
 
-            if predicate is not None and aggregated_rows:
+            if predicate is not None and aggregated_rows and rows:
                 prev_row = aggregated_rows[-1]
                 merged = predicate(prev_row, rows[0], idx, region)
                 if merged:

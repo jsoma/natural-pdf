@@ -146,12 +146,14 @@ class TableResult(Sequence):
             hdr = None
         elif isinstance(header, int):
             hdr = rows[header]
-            body = rows[:header] + rows[header + 1 :]
+            idx = header % len(rows)
+            body = rows[:idx] + rows[idx + 1 :]
         elif isinstance(header, (list, tuple)) and all(isinstance(i, int) for i in header):
             # List of integers - multi-row header
             header_indices = [int(i) for i in header]
             hdr_rows = [rows[i] for i in header_indices]
-            body = [r for idx, r in enumerate(rows) if idx not in header_indices]
+            selected = {i % len(rows) for i in header_indices}
+            body = [r for idx, r in enumerate(rows) if idx not in selected]
             hdr = hdr_rows
         elif (
             isinstance(header, (list, tuple))
@@ -209,7 +211,7 @@ class TableResult(Sequence):
 
             # Check if header matches the maximum column count
             header_cols = 0
-            if isinstance(hdr, list) and not isinstance(hdr[0], list):
+            if isinstance(hdr, list) and hdr and not isinstance(hdr[0], list):
                 # Single header row
                 header_cols = len(hdr)
             elif isinstance(hdr, list) and len(hdr) > 0 and isinstance(hdr[0], list):

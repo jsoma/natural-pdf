@@ -40,7 +40,7 @@ from ._generation import (
 )
 from ._grid_builder import build_single_page_grid
 from ._grid_types import GridBuildCounts
-from ._table_extract import extract_table_from_guides
+from ._table_extract import extend_table_rows, extract_table_from_guides
 from .flow_adapter import FlowGuideAdapter
 from .grid_helpers import collect_constituent_pages, register_regions_with_pages
 from .helpers import (
@@ -206,6 +206,9 @@ class GuidesList(UserList[float]):
         # Store callable markers for later evaluation
         if callable(markers):
             self._callable = markers
+            self._content_options = dict(
+                align=align, outer=outer, apply_exclusions=apply_exclusions
+            )
             # For now, evaluate with the current target object to get initial guides
             actual_markers = markers(target_obj)
         else:
@@ -870,6 +873,10 @@ class Guides:
             self._vertical._set_data_direct([x0 + float(v) * width for v in self._vertical])
             self._horizontal._set_data_direct([top + float(h) * height for h in self._horizontal])
             self.relative = False
+
+        if self.is_flow_region:
+            set_axis_coordinates(self, "vertical", self._vertical)
+            set_axis_coordinates(self, "horizontal", self._horizontal)
 
     def _extract_with_table_service(self, host, **kwargs) -> TableResult:
         """Helper to route all table extraction through host helpers when possible."""
@@ -3406,6 +3413,10 @@ class Guides:
     def _extract_table_from_collection(
         self,
         elements: Union["PageCollection", "ElementCollection", List[Union["Page", "Region"]]],
+        source: str = "guides_temp",
+        cell_padding: float = 0.5,
+        include_outer_boundaries: bool = False,
+        multi_page: Literal["auto", True, False] = "auto",
         header: Union[str, List[str], None] = "first",
         skip_repeating_headers: Optional[bool] = None,
         method: Optional[str] = None,
@@ -3480,12 +3491,7 @@ class Guides:
         if not element_list:
             return TableResult([])
 
-        # Determine header handling
-        if skip_repeating_headers is None:
-            skip_repeating_headers = header in ["first", "all"] or isinstance(header, list)
-
         all_rows = []
-        header_row = None
 
         # Configure progress bar
         iterator = element_list
@@ -3494,28 +3500,25 @@ class Guides:
 
             iterator = tqdm(element_list, desc="Extracting tables from elements", unit="element")
 
-        for i, element in enumerate(iterator):
+        for element in iterator:
             # Create a new Guides object for this element
             element_guide = Guides(element)
 
-            # Copy vertical guides (usually static)
-            if hasattr(self.vertical, "_callable") and self.vertical._callable is not None:
-                # If vertical is dynamic (lambda), evaluate it
-                element_guide.vertical.from_content(self.vertical._callable(element))
-            else:
-                # Copy static vertical positions
-                element_guide.vertical.data = self.vertical.data.copy()
+            for axis in ("vertical", "horizontal"):
+                pattern = getattr(self, axis)
+                dest = getattr(element_guide, axis)
+                if getattr(pattern, "_callable", None) is not None:
+                    dest.from_content(pattern._callable, **pattern._content_options)
+                else:
+                    dest.data = pattern.data.copy()
 
-            # Handle horizontal guides
-            if hasattr(self.horizontal, "_callable") and self.horizontal._callable is not None:
-                # If horizontal is dynamic (lambda), evaluate it
-                element_guide.horizontal.from_content(self.horizontal._callable(element))
-            else:
-                # Copy static horizontal positions
-                element_guide.horizontal.data = self.horizontal.data.copy()
-
-            # Extract table from this element
             table_result = element_guide.extract_table(
+                source=source,
+                cell_padding=cell_padding,
+                include_outer_boundaries=include_outer_boundaries,
+                multi_page=multi_page,
+                header=header,
+                skip_repeating_headers=skip_repeating_headers,
                 method=method,
                 table_settings=table_settings,
                 use_ocr=use_ocr,
@@ -3531,40 +3534,9 @@ class Guides:
                 structure_engine=structure_engine,
             )
 
-            # Convert to list of rows
-            rows = list(table_result)
+            extend_table_rows(all_rows, table_result, header, skip_repeating_headers)
 
-            # Handle headers based on strategy
-            if i == 0:  # First element
-                if header == "first" or header == "all":
-                    # Use first row as header
-                    if rows:
-                        header_row = rows[0]
-                        rows = rows[1:]  # Remove header from data
-                elif isinstance(header, list):
-                    # Custom headers provided
-                    header_row = header
-            else:  # Subsequent elements
-                if header == "all" and skip_repeating_headers and rows:
-                    # Expect and remove header row
-                    if rows and header_row and rows[0] == header_row:
-                        rows = rows[1:]
-                    elif rows:
-                        # Still remove first row if it looks like a header
-                        rows = rows[1:]
-
-            # Add rows to combined result
-            all_rows.extend(rows)
-
-        # Create final TableResult
-        if isinstance(header, list):
-            final_result = TableResult(all_rows)
-            final_result.headers = header
-        elif header_row is not None:
-            final_result = TableResult([header_row] + all_rows)
-            final_result.headers = header_row
-        else:
-            final_result = TableResult(all_rows)
+        final_result = TableResult(all_rows)
         self._assign_headers_from_rows(final_result, header)
         return final_result
 
@@ -3607,21 +3579,7 @@ class Guides:
         if not self.is_flow_region or len(self._flow_constituent_regions()) < 2:
             return "unknown"
 
-        r1 = self._flow_constituent_regions()[0]
-        r2 = self._flow_constituent_regions()[1]  # Compare first two regions
-
-        if not r1.bbox or not r2.bbox:
-            return "unknown"
-
-        # Calculate non-overlapping distances.
-        # This determines the primary direction of separation.
-        x_dist = max(0, max(r1.x0, r2.x0) - min(r1.x1, r2.x1))
-        y_dist = max(0, max(r1.top, r2.top) - min(r1.bottom, r2.bottom))
-
-        if y_dist > x_dist:
-            return "vertical"
-        else:
-            return "horizontal"
+        return self._flow_context().flow.arrangement
 
 
 def __getattr__(name: str):
