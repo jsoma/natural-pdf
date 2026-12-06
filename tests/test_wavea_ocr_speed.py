@@ -308,6 +308,7 @@ class TestLazyNativeCharsDuringOCR:
         monkeypatch.setattr("natural_pdf.ocr.ocr_cache.get_default_cache", lambda: None)
         page = practice_pdf_fresh.pages[0]
         mgr = page._element_mgr
+        mgr.load_elements()
 
         assert not mgr._store.snapshot("chars")
         native_raw_count = len(mgr._raw_char_dicts or [])
