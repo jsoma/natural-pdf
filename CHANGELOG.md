@@ -13,8 +13,11 @@
   beside them, and superscripts stay inside their phrase. `bidi` now defaults to
   off for plain text, which is built from words already in reading order, and
   on for `layout=True`, which still uses the char map. Right-to-left text comes
-  out in reading order either way without setting it. The text step is about twice as fast (median 4.3 ms to 2.0 ms
-  per page).
+  out in reading order either way without setting it. The text step is about
+  twice as fast (median 4.3 ms to 2.0 ms per page). Char-map options
+  (`split_at_punctuation`, `keep_blank_chars`, `expand_ligatures`, the densities,
+  and `line_dir`/`char_dir` with their `_rotated`/`_render` variants) now require
+  `layout=True`, and a non-default value with layout off raises `ValueError`.
 
 - In 0.8, OCR replaces native and previously recognized text within the target by
   default. Pass `replace="ocr"` to keep native text or `replace="none"` to append.

@@ -58,6 +58,10 @@ text = page.extract_text(
 )
 ```
 
+Plain text (`enabled=False`) uses only the tolerance settings, which decide
+where spaces go. Any other option set to a non-default value with layout off
+raises `ValueError`; pass `layout=True` to use it.
+
 `layout=False` is the default on spatial and ordered aggregate hosts. An ordered aggregate lays out each
 page or region independently; it never sends characters from multiple pages
 through one page-shaped layout operation.

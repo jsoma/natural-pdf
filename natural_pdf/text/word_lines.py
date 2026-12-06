@@ -3,8 +3,8 @@
 ``extract_text(layout=False)`` reads words in the order the word engine
 grouped them, instead of re-clustering their characters by position:
 
-1. Words are grouped by the engine's ``_line_id``; words without one (OCR
-   words, alt text, hand-built words) are grouped by vertical overlap.
+1. Words are grouped by the engine's ``_line_id``; a word without one (an OCR
+   phrase, alt text, a hand-built word) is a line of its own.
 2. Lines that share a visual row are merged, so a superscript, a style change
    that started a new engine line, or a label beside its value stays in its
    row. Two lines share a row when they overlap vertically by more than half
@@ -15,7 +15,8 @@ grouped them, instead of re-clustering their characters by position:
    row it lines up with best, so it can't bridge two stacked lines.
 3. Rows run top to bottom by centre. A single engine line keeps the engine's
    word order, which is already logical for right-to-left text; a merged row
-   is ordered by x (right to left when it holds RTL text). A phrase with a
+   is ordered by x, with the engine's word-level BiDi reordering when it
+   holds RTL text. A phrase with a
    superscript inside its x range is split at its spaces first, so the mark
    lands after the letters it follows.
 4. A space separates two words only where the character splitter used by
@@ -118,34 +119,122 @@ def _bbox_of(chars: Sequence[Mapping[str, Any]]) -> Tuple[float, float, float, f
     )
 
 
-def _letters(char: Mapping[str, Any], expand_ligatures: bool) -> str:
+def _letters(char: Mapping[str, Any]) -> str:
     text = char.get("text") or ""
-    return LIGATURES.get(text, text) if expand_ligatures else text
+    return LIGATURES.get(text, text)
 
 
-def _map_letters(text: str, ink: Sequence[Mapping[str, Any]]) -> Tuple[List[Token], bool]:
-    """Tokens for ``text`` with each letter pointing at a source char dict.
+_BRACKET_KEY = str.maketrans(")]}»›", "([{«‹")
 
-    Letters are matched to chars in order when the word's text spells its
-    chars; otherwise (BiDi-reordered or edited text) by first unused char with
-    the same text, falling back to the word's first char. The flag says
-    whether the in-order match held.
+
+def _bidi_order(text: str, base_dir: str) -> Optional[List[int]]:
+    """Indexes into ``text`` in the order ``get_display(text, base_dir)`` emits them.
+
+    Runs python-bidi's own resolution steps with each character tagged by its
+    position, so a reordered string keeps track of which source glyph each
+    letter came from. Returns None when that can't be done exactly.
     """
 
-    texts = [char.get("text") or "" for char in ink]
-    if "".join(texts) == text.replace(" ", "") and all(len(t) == 1 for t in texts):
-        # Common case: one letter per char, in order.
-        it = iter(ink)
-        return [_SPACE if ch == " " else (ch, next(it)) for ch in text], True
+    try:
+        from bidi import algorithm as bidi_alg  # type: ignore
 
-    expanded = [(letter, char) for char in ink for letter in _letters(char, True)]
+        storage = bidi_alg.get_empty_storage()
+        storage["base_level"] = bidi_alg.PARAGRAPH_LEVELS[base_dir]
+        storage["base_dir"] = base_dir
+        bidi_alg.get_embedding_levels(text, storage)
+        chars = storage["chars"]
+        if len(chars) != len(text):
+            return None
+        for index, entry in enumerate(chars):
+            entry["source_index"] = index
+        bidi_alg.explicit_embed_and_overrides(storage, False)
+        bidi_alg.resolve_weak_types(storage, False)
+        bidi_alg.resolve_neutral_types(storage, False)
+        bidi_alg.resolve_implicit_levels(storage, False)
+        bidi_alg.reorder_resolved_levels(storage, False)
+        order = [entry["source_index"] for entry in storage["chars"]]
+    except Exception:
+        return None
+    return order if len(order) == len(text) else None
+
+
+def _reordered_letters(text: str, chars: Sequence[Mapping[str, Any]]) -> Optional[List[Token]]:
+    """Tokens for a word whose ``text`` the engine put in logical (BiDi) order.
+
+    The word's chars are stored in visual order. Their letters are run through
+    the same BiDi reordering the engine used, keeping each letter's source
+    char, and the result is checked against ``text``. With and without the
+    word's inner spaces, and with either base direction (the engine's line
+    direction isn't stored on the word), the first ordering that spells
+    ``text`` wins.
+    """
+
+    with_spaces: List[Token] = []
+    for char in chars:
+        letters = char.get("text") or ""
+        if letters.isspace():
+            if with_spaces and with_spaces[-1][1] is not None:
+                with_spaces.append(_SPACE)
+            continue
+        with_spaces.extend((letter, char) for letter in _letters(char))
+    while with_spaces and with_spaces[-1][1] is None:
+        with_spaces.pop()
+    without_spaces = [token for token in with_spaces if token[1] is not None]
+
+    want = text.replace(" ", "").translate(_BRACKET_KEY)
+    for visual in (with_spaces, without_spaces):
+        visual_text = "".join(letter for letter, _ in visual)
+        for base_dir in ("R", "L"):
+            order = _bidi_order(visual_text, base_dir)
+            if order is None:
+                return None
+            letters = [visual[i] for i in order if visual[i][1] is not None]
+            if "".join(letter for letter, _ in letters).translate(_BRACKET_KEY) != want:
+                continue
+            it = iter(letters)
+            return [_SPACE if ch == " " else (ch, next(it)[1]) for ch in text]
+    return None
+
+
+def _map_letters(
+    text: str,
+    ink: Sequence[Mapping[str, Any]],
+    chars: Optional[Sequence[Mapping[str, Any]]] = None,
+) -> Tuple[List[Token], bool]:
+    """Tokens for ``text`` with each letter pointing at its own source char dict.
+
+    Letters are matched to chars in order when the word's text spells its
+    chars left to right and holds no right-to-left letters. Text the engine
+    reordered is mapped back through the BiDi permutation
+    (``_reordered_letters``). Anything else (edited text) falls back to the
+    first unused char with the same text, taken from the right for RTL text,
+    or the word's first char. The flag says whether the in-order match held.
+    """
+
+    rtl = _has_strong_rtl(text)
+    texts = [char.get("text") or "" for char in ink]
+    if not rtl:
+        if "".join(texts) == text.replace(" ", "") and all(len(t) == 1 for t in texts):
+            # Common case: one letter per char, in order.
+            it = iter(ink)
+            return [_SPACE if ch == " " else (ch, next(it)) for ch in text], True
+
+    expanded = [(letter, char) for char in ink for letter in _letters(char)]
     letters = [ch for ch in text if ch != " "]
-    if len(letters) == len(expanded) and all(a == b for a, (b, _) in zip(letters, expanded)):
+    if (
+        not rtl
+        and len(letters) == len(expanded)
+        and all(a == b for a, (b, _) in zip(letters, expanded))
+    ):
         it2 = iter(expanded)
         return [_SPACE if ch == " " else (ch, next(it2)[1]) for ch in text], True
 
+    reordered = _reordered_letters(text, chars if chars is not None else ink)
+    if reordered is not None:
+        return reordered, False
+
     pools: Dict[str, deque] = defaultdict(deque)
-    for letter, char in expanded:
+    for letter, char in reversed(expanded) if rtl else expanded:
         pools[letter].append(char)
     fallback = ink[0] if ink else None
     tokens: List[Token] = []
@@ -177,7 +266,6 @@ class _Builder:
         self.y_tolerance = float(layout_kwargs.get("y_tolerance", 5.0))
         self.x_ratio = layout_kwargs.get("x_tolerance_ratio")
         self.y_ratio = layout_kwargs.get("y_tolerance_ratio")
-        self.expand_ligatures = bool(layout_kwargs.get("expand_ligatures", True))
 
     # -- word to tokens -------------------------------------------------
 
@@ -187,7 +275,9 @@ class _Builder:
         size = float(a.get("size") or 0.0)
         xt = self.x_ratio * size if self.x_ratio is not None else self.x_tolerance
         yt = self.y_ratio * size if self.y_ratio is not None else self.y_tolerance
-        return b["x0"] < a["x0"] or b["x0"] > a["x1"] + xt or abs(b["top"] - a["top"]) > yt
+        a_x0, a_x1, a_top = float(a["x0"]), float(a["x1"]), float(a["top"])
+        b_x0, b_top = float(b["x0"]), float(b["top"])
+        return b_x0 < a_x0 or b_x0 > a_x1 + xt or abs(b_top - a_top) > yt
 
     def _clipped_tokens(
         self,
@@ -222,11 +312,7 @@ class _Builder:
                         out.append(_SPACE)
                 pending_space = False
                 gap_char = None
-                if not self.expand_ligatures and char is emitted_from:
-                    continue
-                out.append(
-                    (char.get("text") or "", char) if not self.expand_ligatures else (letter, char)
-                )
+                out.append((letter, char))
                 prev = char
                 emitted_from = char
             return out
@@ -249,7 +335,7 @@ class _Builder:
             ):
                 visual.append(_SPACE)
             pending_space = gap = False
-            for letter in _letters(char, self.expand_ligatures):
+            for letter in _letters(char):
                 visual.append((letter, char))
             prev = char
         visual_text = "".join(t for t, _ in visual)
@@ -266,8 +352,11 @@ class _Builder:
             logical = mirror_brackets(str(logical))
         except Exception:
             return visual
-        kept_ink = [c for c in ink if id(c) in kept]
-        return _map_letters(logical, kept_ink)[0]
+        order = _bidi_order(visual_text, "R")
+        if order is None or len(logical) != len(order):
+            return visual
+        # Each logical letter keeps the char it was read from.
+        return [(letter, visual[i][1]) for letter, i in zip(logical, order)]
 
     def word_item(self, word: Any, order: int) -> Optional[_Item]:
         chars = getattr(word, "_char_dicts", None)
@@ -282,14 +371,12 @@ class _Builder:
             return None
         text = getattr(word, "text", None)
         if not isinstance(text, str):
-            text = "".join(_letters(c, True) for c in ink)
+            text = "".join(_letters(c) for c in ink)
         text = " ".join(text.split())
 
         rendered = text
         if len(kept_ink) == len(ink):
-            tokens = _map_letters(text, ink)[0]
-            if not self.expand_ligatures and any((c.get("text") or "") in LIGATURES for c in ink):
-                tokens = self._raw_ligature_tokens(tokens)
+            tokens = _map_letters(text, ink, chars)[0]
             bbox = (float(word.x0), float(word.top), float(word.x1), float(word.bottom))
         else:
             tokens = _collapse_spaces(self._clipped_tokens(word, chars, ink, text))
@@ -321,21 +408,6 @@ class _Builder:
             ws_x0s=tuple(float(c["x0"]) for c in boundary_ws),
         )
 
-    @staticmethod
-    def _raw_ligature_tokens(tokens: List[Token]) -> List[Token]:
-        out: List[Token] = []
-        last: Optional[Mapping[str, Any]] = None
-        for letter, char in tokens:
-            if char is not None and (char.get("text") or "") in LIGATURES:
-                if char is last:
-                    continue
-                out.append((char["text"], char))
-                last = char
-                continue
-            out.append((letter, char))
-            last = char
-        return out
-
     def loose_item(self, char: Mapping[str, Any], order: int) -> Optional[_Item]:
         text = char.get("text")
         if not isinstance(text, str) or not text.strip():
@@ -344,7 +416,8 @@ class _Builder:
             bbox = _bbox_of((char,))
         except (KeyError, TypeError, ValueError):
             return None
-        tokens = [_SPACE if ch == " " else (ch, char) for ch in " ".join(text.split())]
+        # Kept verbatim (alt text may hold its own spaces and newlines).
+        tokens: List[Token] = [(ch, char) for ch in text]
         return _Item(
             tokens,
             bbox,
@@ -396,46 +469,40 @@ class _Builder:
         return abs(item.top - prev.top) > yt
 
 
-def _overlaps_half(t0: float, b0: float, t1: float, b1: float) -> bool:
-    overlap = min(b0, b1) - max(t0, t1)
-    return overlap > 0.5 * min(b0 - t0, b1 - t1)
-
-
 def _group_lines(items: List[_Item]) -> List[List[_Item]]:
-    """Engine lines by ``_line_id``; other items clustered by vertical overlap."""
+    """Engine lines by ``_line_id``; any other item (an OCR phrase, a loose
+    char) is a line of its own, so ``_merge_rows`` applies the row rules to it."""
 
     engine: Dict[Any, List[_Item]] = {}
-    loose: List[_Item] = []
+    lines: List[List[_Item]] = []
     for item in items:
         if item.line_id is None:
-            loose.append(item)
+            lines.append([item])
         else:
             engine.setdefault(item.line_id, []).append(item)
-
-    lines: List[List[_Item]] = []
     for members in engine.values():
         members.sort(key=lambda it: it.order)
         lines.append(members)
-
-    clusters: List[List[Any]] = []  # [top, bottom, members]
-    for item in sorted(loose, key=lambda it: (it.top, it.x0)):
-        for cluster in clusters:
-            if _overlaps_half(cluster[0], cluster[1], item.top, item.bottom):
-                cluster[2].append(item)
-                cluster[0] = min(cluster[0], item.top)
-                cluster[1] = max(cluster[1], item.bottom)
-                break
-        else:
-            clusters.append([item.top, item.bottom, [item]])
-    for _, _, members in clusters:
-        lines.append(_sort_by_x(members))
     return lines
 
 
 def _sort_by_x(members: List[_Item]) -> List[_Item]:
-    if any(it.rtl for it in members):
-        return sorted(members, key=lambda it: -it.x1)
-    return sorted(members, key=lambda it: it.x0)
+    """A merged row's words in reading order.
+
+    Words run left to right; when the row holds right-to-left text, the word
+    engine's line reordering is applied to them, so a run of RTL words reads
+    right to left inside LTR text and a run of LTR words keeps its order
+    inside RTL text.
+    """
+
+    ordered = sorted(members, key=lambda it: it.x0)
+    if not any(it.rtl for it in ordered):
+        return ordered
+    from natural_pdf.core.word_engine import _reorder_line_segments_bidi
+
+    segments = [{"text": "".join(text for text, _ in it.tokens), "item": it} for it in ordered]
+    reordered, _ = _reorder_line_segments_bidi(segments)
+    return [segment["item"] for segment in reordered]
 
 
 class _Line:
@@ -459,7 +526,7 @@ def _overlaps_half_lines(a: _Line, b: _Line) -> bool:
 
 
 def _row_fit(members: Sequence[_Line], line: _Line) -> Optional[float]:
-    """How well ``line`` lines up with a row: a centre distance, or None if it can't join.
+    """How well ``line`` lines up with a row: a distance (smaller is better), or None.
 
     A line that overlaps a member in x must overlap it vertically by more than
     half; two stacked lines never share a row. A line beside a member (no x
@@ -501,6 +568,13 @@ def _split_at_spaces(item: _Item) -> List[_Item]:
             current.append(token)
     if current:
         groups.append(current)
+    # One char dict can hold a whole phrase (an OCR result). Parts that share
+    # a char would share its box, so such a phrase stays whole.
+    owner: Dict[int, int] = {}
+    for index, group in enumerate(groups):
+        for _, char in group:
+            if char is not None and owner.setdefault(id(char), index) != index:
+                return [item]
     parts: List[_Item] = []
     for index, group in enumerate(groups):
         chars = [char for _, char in group if char is not None]
@@ -521,9 +595,10 @@ def _split_at_spaces(item: _Item) -> List[_Item]:
                 ws_x0s=item.ws_x0s if index == 0 else (),
             )
         )
-    # The word's own spaces sit between its parts.
+    # The word's own spaces sit between its parts: at the midpoint of the gap,
+    # or at the next part's left edge when the first overhangs it (italics).
     parts[0].ws_x0s = tuple(parts[0].ws_x0s) + tuple(
-        (a.x1 + b.x0) / 2 for a, b in zip(parts, parts[1:])
+        min((a.x1 + b.x0) / 2, b.x0) for a, b in zip(parts, parts[1:])
     )
     return parts
 

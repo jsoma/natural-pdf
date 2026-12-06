@@ -32,14 +32,37 @@ class _PreparedTextTransform:
     predicate: Callable[[str], bool] | None
 
 
+# Options only the layout (char map) renderer reads, with the value a plain
+# request gets anyway. Plain text is built from the word engine's lines; it
+# honours the x/y tolerances (for spacing) and nothing else here.
+_LAYOUT_ONLY_DEFAULTS: dict[str, Any] = {
+    "x_density": 7.25,
+    "y_density": 13.0,
+    "keep_blank_chars": False,
+    "line_dir": "ttb",
+    "char_dir": "ltr",
+    "line_dir_rotated": None,
+    "char_dir_rotated": None,
+    "line_dir_render": None,
+    "char_dir_render": None,
+    "split_at_punctuation": False,
+    "expand_ligatures": True,
+}
+
+
 def validate_layout_request(layout: bool | TextLayoutOptions) -> TextLayoutOptions:
     """Validate and normalize a public layout request without touching host data."""
 
     if isinstance(layout, bool):
         return TextLayoutOptions(enabled=layout)
-    if isinstance(layout, TextLayoutOptions):
-        return layout
-    raise TypeError("layout must be a bool or TextLayoutOptions")
+    if not isinstance(layout, TextLayoutOptions):
+        raise TypeError("layout must be a bool or TextLayoutOptions")
+    if not layout.enabled:
+        for name, default in _LAYOUT_ONLY_DEFAULTS.items():
+            value = getattr(layout, name)
+            if value is not None and value != default:
+                raise ValueError(f"{name} only applies to layout text; pass layout=True")
+    return layout
 
 
 def _prepare_content_filter(

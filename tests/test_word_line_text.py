@@ -251,11 +251,337 @@ def test_rtl_item_number_reads_in_logical_order():
 
 def test_bidi_defaults_off_for_plain_text_and_on_for_layout():
     """bidi=None resolves per mode; an explicit value still wins."""
-    from natural_pdf.text.pipeline import resolve_bidi
     from natural_pdf.text.contracts import TextLayoutOptions
+    from natural_pdf.text.pipeline import resolve_bidi
 
     assert resolve_bidi(None, False) is False
     assert resolve_bidi(None, True) is True
     assert resolve_bidi(None, TextLayoutOptions(enabled=True)) is True
     assert resolve_bidi(False, True) is False
     assert resolve_bidi(True, False) is True
+
+
+def _hebrew_pdf(path: Path, lines: list[tuple[int, str]]) -> Path:
+    """One page of text in a font that encodes Hebrew as ISO-8859-8.
+
+    Each ``(y, visual)`` string is drawn left to right as given, so Hebrew
+    words are written in visual (reversed) order, as a PDF stores them.
+    """
+    pdf = pikepdf.new()
+    pdf.add_blank_page(page_size=(612, 792))
+    cmap = (
+        "/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n"
+        "/CMapName /NPF-Hebrew def /CMapType 2 def\n"
+        "1 begincodespacerange <00> <FF> endcodespacerange\n"
+        "2 beginbfrange <20> <7E> <0020> <E0> <FA> <05D0> endbfrange\n"
+        "endcmap CMapName currentdict /CMap defineresource pop end end\n"
+    )
+    font = pikepdf.Dictionary(
+        Type=pikepdf.Name.Font,
+        Subtype=pikepdf.Name.Type1,
+        BaseFont=pikepdf.Name("/NPFHebrew"),
+        FirstChar=32,
+        LastChar=255,
+        Widths=pikepdf.Array([556] * 224),
+        FontDescriptor=pikepdf.Dictionary(
+            Type=pikepdf.Name.FontDescriptor,
+            FontName=pikepdf.Name("/NPFHebrew"),
+            Flags=32,
+            FontBBox=[0, -200, 1000, 900],
+            ItalicAngle=0,
+            Ascent=718,
+            Descent=-207,
+            CapHeight=718,
+            StemV=80,
+        ),
+        ToUnicode=pikepdf.Stream(pdf, cmap.encode()),
+    )
+    page = pdf.pages[0]
+    page.obj.Resources = pikepdf.Dictionary(Font=pikepdf.Dictionary(FHEB=pdf.make_indirect(font)))
+    ops = b""
+    for y, visual in lines:
+        ops += b"BT /FHEB 12 Tf 1 0 0 1 72 %d Tm (" % y + visual.encode("iso-8859-8") + b") Tj ET\n"
+    page.contents_add(pikepdf.Stream(pdf, ops))
+    pdf.save(path, deterministic_id=True)
+    return path
+
+
+def _runs(tuples):
+    """Split mapped output into runs of RTL letters and of LTR letters/digits."""
+    runs, current, kind = [], [], None
+    for letter, char in tuples:
+        if char is None:
+            if current:
+                runs.append((kind, current))
+            current, kind = [], None
+            continue
+        k = "rtl" if "֐" <= letter <= "ۿ" else "ltr"
+        if current and k != kind:
+            runs.append((kind, current))
+            current = []
+        current.append((letter, char))
+        kind = k
+    if current:
+        runs.append((kind, current))
+    return runs
+
+
+def test_rtl_source_map_points_each_letter_at_its_own_glyph(tmp_path):
+    # Visual strings; in logical order they read "בית אגבא",
+    # "Shalom אבגא world" and "מחיר 1121 אבא". Every word repeats a letter.
+    path = _hebrew_pdf(
+        tmp_path / "hebrew.pdf",
+        [(700, "אבגא תיב"), (650, "Shalom אגבא world"), (600, "אבא 1121 ריחמ")],
+    )
+    pdf = PDF(str(path))
+    try:
+        page = pdf.pages[0]
+        result = page.extract_text_result()
+        assert result.text.splitlines() == [
+            "בית אגבא",
+            "Shalom אבגא world",
+            "מחיר 1121 אבא",
+        ]
+        tuples = result.segments[0].textmap.tuples
+        word_of = {id(c): w for w in page.words for c in w._char_dicts}
+        mapped = [c for _, c in tuples if c is not None]
+        # One output letter per glyph: no glyph is used twice or skipped.
+        assert (
+            len({id(c) for c in mapped})
+            == len(mapped)
+            == len(page.chars) - sum(1 for c in page.chars if c.text == " ")
+        )
+        for letter, char in tuples:
+            if char is None:
+                continue
+            word = word_of[id(char)]
+            assert char["text"] == letter
+            assert word.x0 - 0.01 <= char["x0"] and char["x1"] <= word.x1 + 0.01
+        # Reading order runs right to left through Hebrew letters and left to
+        # right through Latin letters and digits, so the first logical letter
+        # of a Hebrew word is its rightmost glyph.
+        runs = _runs(tuples)
+        assert len(runs) == 8
+        for kind, run in runs:
+            xs = [char["x0"] for _, char in run]
+            assert xs == sorted(xs, reverse=(kind == "rtl")), (kind, "".join(t for t, _ in run))
+    finally:
+        pdf.close()
+
+
+def test_arabic_source_map_starts_each_word_at_its_rightmost_glyph():
+    pdf = PDF("pdfs/arabic.pdf")
+    try:
+        page = pdf.pages[0]
+        result = page.extract_text_result()
+        tuples = result.segments[0].textmap.tuples
+        start = result.text.index("باسم الشعب")
+        first_word = tuples[start : start + 4]
+        assert "".join(t for t, _ in first_word) == "باسم"
+        xs = [char["x0"] for _, char in first_word]
+        assert xs == sorted(xs, reverse=True)
+        (word,) = [w for w in page.words if id(first_word[0][1]) in {id(c) for c in w._char_dicts}]
+        assert first_word[0][1]["x1"] == pytest.approx(max(c["x1"] for c in word._char_dicts))
+    finally:
+        pdf.close()
+
+
+def _comma_pdf(tmp_path: Path) -> Path:
+    return _page_pdf(
+        tmp_path / "comma.pdf",
+        "BT /FNPF 12 Tf 1 0 0 1 72 700 Tm (One,two three) Tj ET\n"
+        "BT /FNPF 12 Tf 1 0 0 1 72 680 Tm (Next) Tj ET\n",
+    )
+
+
+@pytest.mark.parametrize(
+    "name, value",
+    [("split_at_punctuation", True), ("line_dir_render", "btt"), ("char_dir_render", "rtl")],
+)
+def test_layout_only_options_raise_on_plain_text(tmp_path, name, value):
+    from natural_pdf.text.contracts import TextLayoutOptions
+
+    pdf = PDF(str(_comma_pdf(tmp_path)))
+    try:
+        page = pdf.pages[0]
+        options = TextLayoutOptions(enabled=False, **{name: value})
+        with pytest.raises(
+            ValueError, match=f"{name} only applies to layout text; pass layout=True"
+        ):
+            page.extract_text(layout=options)
+        with pytest.raises(ValueError, match=name):
+            page.extract_text_result(layout=options)
+        assert page.extract_text() == "One,two three\nNext"
+    finally:
+        pdf.close()
+
+
+def test_layout_only_options_work_with_layout_enabled(tmp_path):
+    from natural_pdf.text.contracts import TextLayoutOptions
+
+    pdf = PDF(str(_comma_pdf(tmp_path)))
+    try:
+        page = pdf.pages[0]
+
+        def lines(**options):
+            text = page.extract_text(layout=TextLayoutOptions(enabled=True, **options))
+            return [" ".join(line.split()) for line in text.splitlines() if line.strip()]
+
+        assert lines() == ["One,two three", "Next"]
+        assert lines(split_at_punctuation=True) == ["One , two three", "Next"]
+        assert lines(line_dir_render="btt") == ["Next", "One,two three"]
+        assert lines(char_dir_render="rtl")[0] == "eerht owt,enO"
+    finally:
+        pdf.close()
+
+
+def test_ocr_phrase_keeps_its_spaces_beside_native_words():
+    # An OCR result is one char dict holding a whole phrase. Merged into a row
+    # with the native words under it, it must not be split into parts that
+    # share its box and lose their spaces.
+    pdf = PDF("pdfs/01-practice.pdf")
+    try:
+        page = pdf.pages[0]
+        page.create_text_elements_from_ocr(
+            [
+                {
+                    "text": "Violation Count: 7",
+                    "bbox": (50.0, 124.1, 135.6, 134.1),
+                    "confidence": 0.9,
+                }
+            ],
+            scale_x=1.0,
+            scale_y=1.0,
+        )
+        (line,) = [line for line in page.extract_text().splitlines() if "Count" in line]
+        assert "ViolationCount" not in line and "Count:7" not in line
+        assert line.count("Violation Count:") == 2
+    finally:
+        pdf.close()
+
+
+def test_phrase_split_around_a_mark_keeps_spaces_when_words_overhang(tmp_path):
+    # Negative word spacing makes each word start before the previous one
+    # ends, as italic overhang does.
+    path = _page_pdf(
+        tmp_path / "overhang.pdf",
+        "BT /FNPF 10 Tf -3 Tw 1 0 0 1 72 700 Tm (Volume in 1.000 m) Tj"
+        " /FNPF 6 Tf 0 Tw 4 Ts (3) Tj /FNPF 10 Tf 0 Ts (. Next) Tj ET\n",
+    )
+    pdf = PDF(str(path))
+    try:
+        assert pdf.pages[0].extract_text().startswith("Volume in 1.000 m")
+    finally:
+        pdf.close()
+
+
+def test_plain_text_rejects_unexpanded_ligatures_and_maps_one_codepoint_per_tuple():
+    from natural_pdf.text.contracts import TextLayoutOptions
+
+    pdf = PDF("pdfs/multipage-table.pdf")
+    try:
+        page = pdf.pages[0]
+        # The region cuts through "crayﬁsh," so the word is rebuilt from the
+        # chars inside it, ligature included.
+        region = page.region(200, 290, 400, 310)
+        with pytest.raises(ValueError, match="expand_ligatures only applies to layout text"):
+            region.extract_text_result(
+                layout=TextLayoutOptions(enabled=False, expand_ligatures=False)
+            )
+        textmap = region.extract_text_result().segments[0].textmap
+        assert all(len(letter) == 1 for letter, _ in textmap.tuples)
+        assert "fish" in textmap.as_string
+        assert textmap.search("fish")
+    finally:
+        pdf.close()
+
+
+def test_ocr_words_without_line_ids_follow_the_row_rules():
+    pdf = PDF("pdfs/01-practice.pdf")
+    try:
+        page = pdf.pages[0]
+        page.create_text_elements_from_ocr(
+            [
+                {"text": "From:", "bbox": (78, 62, 98, 69), "confidence": 0.9},
+                {"text": "To:", "bbox": (78, 71, 90, 78), "confidence": 0.9},
+                {"text": "Cc:", "bbox": (78, 80, 90, 87), "confidence": 0.9},
+                {"text": "(b) (6)", "bbox": (145, 62, 200, 82), "confidence": 0.9},
+            ],
+            scale_x=1.0,
+            scale_y=1.0,
+        )
+        lines = page.region(0, 55, 300, 95).extract_text().splitlines()
+        assert [line.split()[0] for line in lines[:3]] == ["From:", "To:", "Cc:"]
+        assert sum("(b) (6)" in line for line in lines) == 1
+    finally:
+        pdf.close()
+
+
+def test_clipped_word_with_decimal_coordinates():
+    from decimal import Decimal
+    from types import SimpleNamespace
+
+    from natural_pdf.text.contracts import SpatialTextInput
+    from natural_pdf.text.pipeline import extract_spatial_text
+
+    chars = []
+    x = Decimal("72")
+    for letter in "Hello":
+        chars.append(
+            {
+                "text": letter,
+                "x0": x,
+                "x1": x + Decimal("6"),
+                "top": Decimal("100"),
+                "bottom": Decimal("110"),
+                "size": 10.0,
+            }
+        )
+        x += Decimal("6")
+    word = SimpleNamespace(
+        text="Hello",
+        x0=72.0,
+        x1=102.0,
+        top=100.0,
+        bottom=110.0,
+        _char_dicts=chars,
+        _obj={"_line_id": 0, "size": 10.0},
+    )
+    # The first "l" is clipped away; the gap it leaves is wider than x_tolerance.
+    spatial = SpatialTextInput(chars=tuple(chars[:2] + chars[3:]), source="test", words=(word,))
+    assert extract_spatial_text(spatial).text == "He lo"
+
+
+def test_rtl_word_beside_an_ltr_line_keeps_the_english_order(tmp_path):
+    # The Hebrew word sits on a raised baseline, so it is its own engine line
+    # and the row is merged.
+    path = _hebrew_pdf(tmp_path / "mixed.pdf", [(700, "Hello big world")])
+    with pikepdf.open(path, allow_overwriting_input=True) as doc:
+        doc.pages[0].contents_add(
+            pikepdf.Stream(
+                doc,
+                b"BT /FHEB 8 Tf 1 0 0 1 190 706 Tm (" + "םולש".encode("iso-8859-8") + b") Tj ET\n",
+            )
+        )
+        doc.save(path)
+    pdf = PDF(str(path))
+    try:
+        page = pdf.pages[0]
+        assert len({w._obj.get("_line_id") for w in page.words}) == 2
+        assert page.extract_text() == "Hello big world שלום"
+    finally:
+        pdf.close()
+
+
+def test_alt_text_keeps_its_own_spaces_and_newlines():
+    pdf = PDF("pdfs/01-practice.pdf")
+    try:
+        page = pdf.pages[0]
+        box = page.create_region(400, 300, 500, 340)
+        box.alt_text = "[CHECKED]\nsecond  line"
+        page.add_region(box)
+        lines = page.region(0, 0, page.width, page.height).extract_text().splitlines()
+        assert "[CHECKED]" in lines
+        assert "second  line" in lines
+    finally:
+        pdf.close()
