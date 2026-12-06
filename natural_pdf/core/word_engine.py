@@ -1163,6 +1163,7 @@ class WordEngine:
                         except Exception:
                             pass
 
+                    word_element._from_word_engine = True
                     word_elements.append(word_element)
 
                 line_id += 1

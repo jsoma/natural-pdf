@@ -1,5 +1,6 @@
 # natural_pdf/utils/text_extraction.py
 import logging
+import math
 import re
 import unicodedata
 from typing import (
@@ -9,9 +10,8 @@ from typing import (
     Iterable,
     List,
     Optional,
+    Tuple,
 )
-
-from pdfplumber.utils.geometry import get_bbox_overlap, merge_bboxes
 
 from natural_pdf.text.contracts import ContentFilter
 from natural_pdf.text.pipeline import filter_text
@@ -24,6 +24,8 @@ logger = logging.getLogger(__name__)
 
 _MULTI_SPACE = re.compile(r"[^\S\n]+")  # runs of whitespace that aren't newlines
 _MULTI_NEWLINE = re.compile(r"\n{3,}")  # 3+ consecutive newlines
+_EXCLUSION_BUCKET_HEIGHT = 20
+_EXCLUSION_MAX_BUCKETS_PER_REGION = 256
 
 
 def normalize_whitespace(text: str) -> str:
@@ -66,37 +68,59 @@ def filter_chars_spatially(
 
     # 1. Filter by Target Region (if provided)
     if target_region:
-        target_bbox = target_region.bbox
+        tx0, ttop, tx1, tbot = target_region.bbox
         target_is_polygon = target_region.has_polygon  # Check once
-        region_filtered_chars = []
-        for char_dict in filtered_chars:
-            # Ensure basic geometry keys exist before processing
-            if not all(k in char_dict for k in ["x0", "top", "x1", "bottom"]):
-                if debug:
-                    logger.warning(
-                        f"Skipping char due to missing geometry: {char_dict.get('text', '?')}"
-                    )
-                continue
-            char_bbox = (char_dict["x0"], char_dict["top"], char_dict["x1"], char_dict["bottom"])
-            # BBox pre-filter first
-            if get_bbox_overlap(char_bbox, target_bbox) is None:
-                continue
-            # Precise check if needed
-            char_center_x = (char_dict["x0"] + char_dict["x1"]) / 2
-            char_center_y = (char_dict["top"] + char_dict["bottom"]) / 2
-            if target_is_polygon:
-                if target_region.is_point_inside(char_center_x, char_center_y):
-                    region_filtered_chars.append(char_dict)
-                # else: # Optionally log discarded by polygon
-                #     if debug: logger.debug(...)
-            else:  # Rectangular region - check center is inside bbox
-                # Use strict inequality on boundaries to exclude characters that merely touch
-                # the region edge (their center would be outside)
-                if (
-                    target_bbox[0] <= char_center_x < target_bbox[2]
-                    and target_bbox[1] <= char_center_y < target_bbox[3]
-                ):
-                    region_filtered_chars.append(char_dict)
+        region_filtered_chars: List[Dict[str, Any]] = []
+        append = region_filtered_chars.append
+        if target_is_polygon:
+            is_point_inside = target_region.is_point_inside
+            for char_dict in filtered_chars:
+                try:
+                    x0 = char_dict["x0"]
+                    top = char_dict["top"]
+                    x1 = char_dict["x1"]
+                    bottom = char_dict["bottom"]
+                except KeyError:
+                    if debug:
+                        logger.warning(
+                            f"Skipping char due to missing geometry: {char_dict.get('text', '?')}"
+                        )
+                    continue
+                ol = x0 if x0 > tx0 else tx0
+                or_ = x1 if x1 < tx1 else tx1
+                if ol > or_:
+                    continue
+                ot = top if top > ttop else ttop
+                ob = bottom if bottom < tbot else tbot
+                if ot > ob or (ol == or_ and ot == ob):
+                    continue
+                if is_point_inside((x0 + x1) / 2, (top + bottom) / 2):
+                    append(char_dict)
+        else:
+            # Rectangular region - check center is inside bbox using strict upper
+            # inequality to exclude characters that merely touch the region edge.
+            for char_dict in filtered_chars:
+                try:
+                    x0 = char_dict["x0"]
+                    top = char_dict["top"]
+                    x1 = char_dict["x1"]
+                    bottom = char_dict["bottom"]
+                except KeyError:
+                    if debug:
+                        logger.warning(
+                            f"Skipping char due to missing geometry: {char_dict.get('text', '?')}"
+                        )
+                    continue
+                ol = x0 if x0 > tx0 else tx0
+                or_ = x1 if x1 < tx1 else tx1
+                if ol > or_:
+                    continue
+                ot = top if top > ttop else ttop
+                ob = bottom if bottom < tbot else tbot
+                if ot > ob or (ol == or_ and ot == ob):
+                    continue
+                if tx0 <= (x0 + x1) / 2 < tx1 and ttop <= (top + bottom) / 2 < tbot:
+                    append(char_dict)
         filtered_chars = region_filtered_chars
         if debug:
             logger.debug(
@@ -107,35 +131,189 @@ def filter_chars_spatially(
 
     # 2. Filter by Exclusions (if any)
     if exclusion_regions:
-        final_chars = []
-        # Only calculate union_bbox if there are exclusions AND chars remaining
-        union_bbox = merge_bboxes(excl.bbox for excl in exclusion_regions)
-        for char_dict in filtered_chars:  # Process only chars within target
-            # Ensure basic geometry keys exist before processing
-            if not all(k in char_dict for k in ["x0", "top", "x1", "bottom"]):
-                # Already warned in target region filter if applicable
+        from natural_pdf.core.geometry_mixin import RegionGeometryMixin
+        from natural_pdf.elements.base import Element
+
+        rect_point_methods = (RegionGeometryMixin.is_point_inside, Element.is_point_inside)
+        rect_exclusions: List[Tuple[float, float, float, float, Any]] = []
+        custom_exclusions: List[Tuple[float, float, float, float, Any, Any]] = []
+        ux0 = float("inf")
+        utop = float("inf")
+        ux1 = float("-inf")
+        ubot = float("-inf")
+
+        for exclusion in exclusion_regions:
+            ex0, etop, ex1, ebot = exclusion.bbox
+            if ex0 > ex1 or etop > ebot:
                 continue
-            char_bbox = (char_dict["x0"], char_dict["top"], char_dict["x1"], char_dict["bottom"])
-            # BBox pre-filter vs exclusion union
-            if get_bbox_overlap(char_bbox, union_bbox) is None:
-                final_chars.append(char_dict)  # Cannot be excluded
-                continue
-            # Precise check against individual overlapping exclusions
-            is_excluded = False
-            char_center_x = (char_dict["x0"] + char_dict["x1"]) / 2
-            char_center_y = (char_dict["top"] + char_dict["bottom"]) / 2
-            for exclusion in exclusion_regions:
-                # Optional: Add bbox overlap check here too before point_inside
-                if get_bbox_overlap(char_bbox, exclusion.bbox) is not None:
-                    if exclusion.is_point_inside(char_center_x, char_center_y):
-                        is_excluded = True
-                        if debug:
-                            char_text = char_dict.get("text", "?")
-                            log_msg = f"  - Excluding char '{char_text}' at {char_bbox} due to overlap with exclusion {exclusion.bbox}"
-                            logger.debug(log_msg)
-                        break
-            if not is_excluded:
-                final_chars.append(char_dict)
+            if ex0 < ux0:
+                ux0 = ex0
+            if etop < utop:
+                utop = etop
+            if ex1 > ux1:
+                ux1 = ex1
+            if ebot > ubot:
+                ubot = ebot
+            if (
+                not getattr(exclusion, "has_polygon", False)
+                and getattr(type(exclusion), "is_point_inside", None) in rect_point_methods
+            ):
+                rect_exclusions.append((ex0, etop, ex1, ebot, exclusion))
+            else:
+                custom_exclusions.append(
+                    (ex0, etop, ex1, ebot, exclusion.is_point_inside, exclusion)
+                )
+
+        final_chars: List[Dict[str, Any]] = []
+        append = final_chars.append
+
+        if not rect_exclusions and not custom_exclusions:
+            for char_dict in filtered_chars:
+                if (
+                    "x0" in char_dict
+                    and "top" in char_dict
+                    and "x1" in char_dict
+                    and "bottom" in char_dict
+                ):
+                    append(char_dict)
+        else:
+            use_buckets = len(rect_exclusions) > 4
+            buckets: Dict[int, List[Tuple[float, float, float, float, Any]]] = {}
+            wide_rect_exclusions: List[Tuple[float, float, float, float, Any]] = []
+            bucket_h = _EXCLUSION_BUCKET_HEIGHT
+            bucket_min_y = float("inf")
+            bucket_max_y = float("-inf")
+            if use_buckets:
+                floor = math.floor
+                isfinite = math.isfinite
+                for entry in rect_exclusions:
+                    etop = entry[1]
+                    ebot = entry[3]
+                    if not (isfinite(etop) and isfinite(ebot)):
+                        wide_rect_exclusions.append(entry)
+                        continue
+                    b_start = floor(etop / bucket_h)
+                    b_end = floor(ebot / bucket_h)
+                    if b_end - b_start > _EXCLUSION_MAX_BUCKETS_PER_REGION:
+                        wide_rect_exclusions.append(entry)
+                    else:
+                        if etop < bucket_min_y:
+                            bucket_min_y = etop
+                        if ebot > bucket_max_y:
+                            bucket_max_y = ebot
+                        for b in range(b_start, b_end + 1):
+                            bucket = buckets.get(b)
+                            if bucket is None:
+                                buckets[b] = [entry]
+                            else:
+                                bucket.append(entry)
+
+            has_custom = bool(custom_exclusions)
+            floor = math.floor
+            buckets_get = buckets.get
+
+            for char_dict in filtered_chars:  # Process only chars within target
+                try:
+                    x0 = char_dict["x0"]
+                    top = char_dict["top"]
+                    x1 = char_dict["x1"]
+                    bottom = char_dict["bottom"]
+                except KeyError:
+                    continue
+
+                if not has_custom:
+                    cx = (x0 + x1) / 2
+                    cy = (top + bottom) / 2
+                    if not (ux0 <= cx <= ux1 and utop <= cy <= ubot):
+                        append(char_dict)
+                        continue
+                else:
+                    ul = x0 if x0 > ux0 else ux0
+                    ur = x1 if x1 < ux1 else ux1
+                    if ul > ur:
+                        append(char_dict)
+                        continue
+                    ut = top if top > utop else utop
+                    ub = bottom if bottom < ubot else ubot
+                    if ut > ub or (ul == ur and ut == ub):
+                        append(char_dict)
+                        continue
+                    cx = (x0 + x1) / 2
+                    cy = (top + bottom) / 2
+
+                is_excluded = False
+
+                if use_buckets:
+                    if buckets and bucket_min_y <= cy <= bucket_max_y:
+                        candidates = buckets_get(floor(cy / bucket_h))
+                        if candidates is not None:
+                            for ex0, etop, ex1, ebot, _excl in candidates:
+                                if ex0 <= cx <= ex1 and etop <= cy <= ebot:
+                                    ol = x0 if x0 > ex0 else ex0
+                                    or_ = x1 if x1 < ex1 else ex1
+                                    if ol <= or_:
+                                        ot = top if top > etop else etop
+                                        ob = bottom if bottom < ebot else ebot
+                                        if ot <= ob and (ol < or_ or ot < ob):
+                                            is_excluded = True
+                                            if debug:
+                                                char_text = char_dict.get("text", "?")
+                                                logger.debug(
+                                                    f"  - Excluding char '{char_text}' at {(x0, top, x1, bottom)} due to overlap with exclusion {(ex0, etop, ex1, ebot)}"
+                                                )
+                                            break
+                    if not is_excluded and wide_rect_exclusions:
+                        for ex0, etop, ex1, ebot, _excl in wide_rect_exclusions:
+                            if ex0 <= cx <= ex1 and etop <= cy <= ebot:
+                                ol = x0 if x0 > ex0 else ex0
+                                or_ = x1 if x1 < ex1 else ex1
+                                if ol <= or_:
+                                    ot = top if top > etop else etop
+                                    ob = bottom if bottom < ebot else ebot
+                                    if ot <= ob and (ol < or_ or ot < ob):
+                                        is_excluded = True
+                                        if debug:
+                                            char_text = char_dict.get("text", "?")
+                                            logger.debug(
+                                                f"  - Excluding char '{char_text}' at {(x0, top, x1, bottom)} due to overlap with exclusion {(ex0, etop, ex1, ebot)}"
+                                            )
+                                        break
+                elif rect_exclusions:
+                    for ex0, etop, ex1, ebot, _excl in rect_exclusions:
+                        if ex0 <= cx <= ex1 and etop <= cy <= ebot:
+                            ol = x0 if x0 > ex0 else ex0
+                            or_ = x1 if x1 < ex1 else ex1
+                            if ol <= or_:
+                                ot = top if top > etop else etop
+                                ob = bottom if bottom < ebot else ebot
+                                if ot <= ob and (ol < or_ or ot < ob):
+                                    is_excluded = True
+                                    if debug:
+                                        char_text = char_dict.get("text", "?")
+                                        logger.debug(
+                                            f"  - Excluding char '{char_text}' at {(x0, top, x1, bottom)} due to overlap with exclusion {(ex0, etop, ex1, ebot)}"
+                                        )
+                                    break
+
+                if not is_excluded and has_custom:
+                    for ex0, etop, ex1, ebot, point_inside, _excl in custom_exclusions:
+                        ol = x0 if x0 > ex0 else ex0
+                        or_ = x1 if x1 < ex1 else ex1
+                        if ol <= or_:
+                            ot = top if top > etop else etop
+                            ob = bottom if bottom < ebot else ebot
+                            if ot <= ob and (ol < or_ or ot < ob) and point_inside(cx, cy):
+                                is_excluded = True
+                                if debug:
+                                    char_text = char_dict.get("text", "?")
+                                    logger.debug(
+                                        f"  - Excluding char '{char_text}' at {(x0, top, x1, bottom)} due to overlap with exclusion {(ex0, etop, ex1, ebot)}"
+                                    )
+                                break
+
+                if not is_excluded:
+                    append(char_dict)
+
         filtered_chars = final_chars
         if debug:
             logger.debug(
@@ -308,39 +486,44 @@ def word_elements_to_textmap_char_dicts(word_elements: Iterable[Any]) -> List[Di
     here.
     """
     all_char_dicts: List[Dict[str, Any]] = []
+    extend = all_char_dicts.extend
+    append = all_char_dicts.append
     for word in word_elements:
-        char_dicts = list(getattr(word, "_char_dicts", []) or [])
+        char_dicts = getattr(word, "_char_dicts", None)
         if not char_dicts:
             continue
 
         injected_ws = getattr(word, "_injected_ws", None)
         if isinstance(injected_ws, list) and injected_ws:
-            all_char_dicts.extend(char_dicts)
-            all_char_dicts.extend(injected_ws)
+            extend(char_dicts)
+            extend(injected_ws)
+        elif getattr(word, "_from_word_engine", False):
+            extend(char_dicts)
         else:
+            char_dicts_list = list(char_dicts)
             word_obj = getattr(word, "_obj", {})
             word_text = word_obj.get("text") if isinstance(word_obj, dict) else None
             if not isinstance(word_text, str):
                 word_text = getattr(word, "text", None)
             if isinstance(word_text, str):
-                expanded = _expand_word_chars_for_injected_spaces(char_dicts, word_text)
+                expanded = _expand_word_chars_for_injected_spaces(char_dicts_list, word_text)
                 if expanded is not None:
-                    all_char_dicts.extend(expanded)
+                    extend(expanded)
                 else:
-                    all_char_dicts.extend(char_dicts)
+                    extend(char_dicts_list)
             else:
-                all_char_dicts.extend(char_dicts)
+                extend(char_dicts_list)
 
         trailing_ws = getattr(word, "_trailing_ws", None)
         if isinstance(trailing_ws, dict):
-            all_char_dicts.append(trailing_ws)
+            append(trailing_ws)
     return all_char_dicts
 
 
 def apply_bidi_processing(text: str) -> str:
     """Convert visual-order RTL text into logical order when needed."""
 
-    if not text or not text.strip():
+    if not text or text.isascii() or not text.strip():
         return text
 
     def _contains_rtl(s: str) -> bool:

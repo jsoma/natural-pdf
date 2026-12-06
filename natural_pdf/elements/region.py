@@ -1731,9 +1731,14 @@ class Region(
     def _spatial_text_input(self, *, apply_exclusions: bool, source: object) -> SpatialTextInput:
         """Collect positioned text without applying public string transforms."""
 
+        element_mgr = getattr(self.page, "_element_mgr", None)
+        chars_known_inside = False
+        trusted_chars = False
+
         if self.alt_text is not None:
             chars = [_create_alt_text_char_dict(self)]
             words: List[TextElement] = []
+            trusted_chars = isinstance(self.alt_text, str)
         else:
             alt_text_regions = []
             for region in self.page.iter_regions():
@@ -1745,26 +1750,39 @@ class Region(
                 if self.x0 <= center_x <= self.x1 and self.top <= center_y <= self.bottom:
                     alt_text_regions.append(region)
 
-            words = []
-            for word in self.page.words:
-                if get_bbox_overlap(self.bbox, word.bbox) is None:
-                    continue
-                if alt_text_regions:
-                    center_x = (word.x0 + word.x1) / 2
-                    center_y = (word.top + word.bottom) / 2
-                    if any(
-                        region.x0 <= center_x <= region.x1
-                        and region.top <= center_y <= region.bottom
-                        for region in alt_text_regions
-                    ):
+            page_words = self.page.words
+            chars_known_inside = (
+                not self.has_polygon
+                and not alt_text_regions
+                and self.bbox == getattr(element_mgr, "_all_chars_inside_bounds_bbox", None)
+            )
+            if chars_known_inside:
+                words = list(page_words)
+            else:
+                words = []
+                for word in page_words:
+                    if get_bbox_overlap(self.bbox, word.bbox) is None:
                         continue
-                words.append(word)
+                    if alt_text_regions:
+                        center_x = (word.x0 + word.x1) / 2
+                        center_y = (word.top + word.bottom) / 2
+                        if any(
+                            region.x0 <= center_x <= region.x1
+                            and region.top <= center_y <= region.bottom
+                            for region in alt_text_regions
+                        ):
+                            continue
+                    words.append(word)
 
             if apply_exclusions:
                 words = self.page._filter_elements_by_exclusions(words)
 
             chars = word_elements_to_textmap_char_dicts(words)
-            chars.extend(_create_alt_text_char_dict(region) for region in alt_text_regions)
+            if alt_text_regions:
+                chars.extend(_create_alt_text_char_dict(region) for region in alt_text_regions)
+            trusted_chars = bool(getattr(element_mgr, "_all_chars_text_str", False)) and all(
+                isinstance(region.alt_text, str) for region in alt_text_regions
+            )
 
         exclusion_regions: List[Any] = []
         if apply_exclusions:
@@ -1784,15 +1802,31 @@ class Region(
                 element for element in boundary_elements if element is not None
             )
 
-        chars = filter_chars_spatially(
-            char_dicts=chars,
-            exclusion_regions=[
+        if exclusion_regions:
+            overlapping_exclusions = [
                 exclusion
                 for exclusion in exclusion_regions
                 if get_bbox_overlap(self.bbox, exclusion.bbox) is not None
-            ],
-            target_region=self,
-        )
+            ]
+        else:
+            overlapping_exclusions = []
+
+        if overlapping_exclusions or not chars_known_inside:
+            chars = filter_chars_spatially(
+                char_dicts=chars,
+                exclusion_regions=overlapping_exclusions,
+                target_region=None if chars_known_inside else self,
+            )
+
+        if trusted_chars:
+            return SpatialTextInput._from_trusted(
+                chars=tuple(chars),
+                source=source,
+                bbox=self.bbox,
+                page_number=self.page.number,
+                words=tuple(words),
+                layout_defaults=self.page._text_layout_defaults(),
+            )
         return SpatialTextInput(
             chars=tuple(chars),
             source=source,

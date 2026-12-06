@@ -75,6 +75,7 @@ class TextElement(ScalarTextMixin, Element):
         # Construction-time BiDi and inferred-space rewrites are not user edits
         # and therefore must not pin native words across a regrouping reload.
         self._text_user_edited: bool = False
+        self._from_word_engine: bool = False
 
     @property
     def chars(self):
@@ -158,6 +159,7 @@ class TextElement(ScalarTextMixin, Element):
         self._obj["text"] = value
         self._layout_text_cache = value
         self._text_manually_set = True
+        self._from_word_engine = False
         if user_edit:
             self._text_user_edited = True
 
@@ -168,6 +170,7 @@ class TextElement(ScalarTextMixin, Element):
         self._obj = self._obj.copy()
         self._char_dicts = [char_dict.copy() for char_dict in resolved]
         self._char_indices = []
+        self._from_word_engine = False
         if isinstance(self._trailing_ws, dict):
             self._trailing_ws = self._trailing_ws.copy()
         if isinstance(self._injected_ws, list):

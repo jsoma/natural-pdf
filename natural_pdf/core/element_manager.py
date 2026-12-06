@@ -95,6 +95,8 @@ class ElementManager:
         self._preserved_elements: Dict[str, List[Any]] = {}
         self._native_origin_keys_assigned: bool = False
         self._auto_tolerances: Dict[str, float] = {}
+        self._all_chars_inside_bounds_bbox: Optional[Tuple[float, float, float, float]] = None
+        self._all_chars_text_str: bool = False
         self._word_split_attributes = (
             list(DEFAULT_FONT_ATTRS) if font_attrs is None else list(font_attrs)
         )
@@ -107,6 +109,8 @@ class ElementManager:
         self._ocr_converter = OCRConverter(page)
 
     def _mark_content_mutated(self) -> None:
+        self._all_chars_inside_bounds_bbox = None
+        self._all_chars_text_str = False
         bump = getattr(self._page, "_bump_text_state_version", None)
         if callable(bump):
             bump()
@@ -485,8 +489,51 @@ class ElementManager:
                 len(registered_regions),
             )
 
+        all_chars_inside_bbox: Optional[Tuple[float, float, float, float]] = None
+        all_chars_text_str = False
+        if not self._preserved_elements:
+            page_bounds = getattr(self._page, "_bounds", None)
+            check_bounds = (
+                isinstance(page_bounds, tuple)
+                and len(page_bounds) == 4
+                and all(isinstance(v, (int, float)) for v in page_bounds)
+            )
+            all_inside = check_bounds
+            all_text_str = True
+            bx0 = btop = bx1 = bbot = 0.0
+            if check_bounds:
+                bx0, btop, bx1, bbot = page_bounds
+            for c in prepared_char_dicts:
+                if type(c) is not dict or type(c.get("text")) is not str:
+                    all_text_str = False
+                    all_inside = False
+                    break
+                if all_inside:
+                    try:
+                        x0 = c["x0"]
+                        top = c["top"]
+                        x1 = c["x1"]
+                        bot = c["bottom"]
+                        if not (
+                            bx0 <= x0
+                            and x1 < bx1
+                            and btop <= top
+                            and bot < bbot
+                            and x1 >= x0
+                            and bot >= top
+                            and (x1 - x0) + (bot - top) > 0
+                        ):
+                            all_inside = False
+                    except (KeyError, TypeError):
+                        all_inside = False
+            if all_inside:
+                all_chars_inside_bbox = page_bounds
+            all_chars_text_str = all_text_str
+
         prepared_char_dicts = self._merge_preserved_elements(elements_data, prepared_char_dicts)
         self._raw_char_dicts = prepared_char_dicts or None
+        self._all_chars_inside_bounds_bbox = all_chars_inside_bbox
+        self._all_chars_text_str = all_chars_text_str
 
         logger.debug(f"Page {self._page.number}: Element loading complete.")
         self._store.replace(elements_data)

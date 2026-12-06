@@ -185,6 +185,12 @@ class AggregatePolicy:
         _bool("preserve_empty", self.preserve_empty)
 
 
+_VALID_LAYOUT_DEFAULT_FIELDS = frozenset(
+    name for name in TextLayoutOptions.__dataclass_fields__ if name != "enabled"
+)
+_EMPTY_LAYOUT_DEFAULTS: Mapping[str, Any] = MappingProxyType({})
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class SpatialTextInput:
     """Host-neutral positioned character input for spatial extraction."""
@@ -195,28 +201,36 @@ class SpatialTextInput:
     page_number: int | None = None
     words: tuple[Any, ...] = field(default_factory=tuple)
     layout_defaults: Mapping[str, Any] = field(default_factory=dict)
+    _all_text_str: bool = field(default=False, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.chars, tuple):
             object.__setattr__(self, "chars", tuple(self.chars))
+        all_text_str = True
         for index, char in enumerate(self.chars):
-            if not isinstance(char, Mapping):
+            if type(char) is dict:
+                if type(char.get("text")) is not str:
+                    all_text_str = False
+            elif not isinstance(char, Mapping):
                 raise TypeError(f"chars[{index}] must be a mapping")
+            elif not isinstance(char.get("text"), str):
+                all_text_str = False
+        object.__setattr__(self, "_all_text_str", all_text_str)
         if not isinstance(self.words, tuple):
             object.__setattr__(self, "words", tuple(self.words))
         if not isinstance(self.layout_defaults, Mapping):
             raise TypeError("layout_defaults must be a mapping")
         defaults = dict(self.layout_defaults)
-        valid_fields = {
-            name for name in TextLayoutOptions.__dataclass_fields__ if name != "enabled"
-        }
-        unknown = set(defaults) - valid_fields
-        if unknown:
-            names = ", ".join(sorted(unknown))
-            raise TypeError(f"unsupported layout default(s): {names}")
-        # Reuse the public value object's eager type/range validation.
-        TextLayoutOptions(**defaults)
-        object.__setattr__(self, "layout_defaults", MappingProxyType(defaults))
+        if defaults:
+            unknown = set(defaults) - _VALID_LAYOUT_DEFAULT_FIELDS
+            if unknown:
+                names = ", ".join(sorted(unknown))
+                raise TypeError(f"unsupported layout default(s): {names}")
+            # Reuse the public value object's eager type/range validation.
+            TextLayoutOptions(**defaults)
+            object.__setattr__(self, "layout_defaults", MappingProxyType(defaults))
+        else:
+            object.__setattr__(self, "layout_defaults", _EMPTY_LAYOUT_DEFAULTS)
         if self.page_number is not None and (
             isinstance(self.page_number, bool) or not isinstance(self.page_number, int)
         ):
@@ -228,6 +242,55 @@ class SpatialTextInput:
                 _coordinate(f"bbox[{index}]", value) for index, value in enumerate(self.bbox)
             )
             object.__setattr__(self, "bbox", bbox)
+
+    @classmethod
+    def _from_trusted(
+        cls,
+        *,
+        chars: tuple[Mapping[str, Any], ...],
+        source: object,
+        bbox: BBox | None = None,
+        page_number: int | None = None,
+        words: tuple[Any, ...] = (),
+        layout_defaults: Mapping[str, Any] = _EMPTY_LAYOUT_DEFAULTS,
+    ) -> "SpatialTextInput":
+        """Internal constructor skipping per-char checks for validated host dicts."""
+        if not isinstance(chars, tuple):
+            chars = tuple(chars)
+        if not isinstance(words, tuple):
+            words = tuple(words)
+        if not isinstance(layout_defaults, Mapping):
+            raise TypeError("layout_defaults must be a mapping")
+        defaults = dict(layout_defaults)
+        if defaults:
+            unknown = set(defaults) - _VALID_LAYOUT_DEFAULT_FIELDS
+            if unknown:
+                names = ", ".join(sorted(unknown))
+                raise TypeError(f"unsupported layout default(s): {names}")
+            TextLayoutOptions(**defaults)
+            frozen_defaults: Mapping[str, Any] = MappingProxyType(defaults)
+        else:
+            frozen_defaults = _EMPTY_LAYOUT_DEFAULTS
+        if page_number is not None and (
+            isinstance(page_number, bool) or not isinstance(page_number, int)
+        ):
+            raise TypeError("page_number must be an int or None")
+        validated_bbox: BBox | None = None
+        if bbox is not None:
+            if len(bbox) != 4:
+                raise ValueError("bbox must contain exactly four coordinates")
+            validated_bbox = tuple(
+                _coordinate(f"bbox[{index}]", value) for index, value in enumerate(bbox)
+            )
+        inst = object.__new__(cls)
+        object.__setattr__(inst, "chars", chars)
+        object.__setattr__(inst, "source", source)
+        object.__setattr__(inst, "bbox", validated_bbox)
+        object.__setattr__(inst, "page_number", page_number)
+        object.__setattr__(inst, "words", words)
+        object.__setattr__(inst, "layout_defaults", frozen_defaults)
+        object.__setattr__(inst, "_all_text_str", True)
+        return inst
 
 
 __all__ = [

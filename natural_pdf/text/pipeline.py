@@ -271,9 +271,10 @@ def extract_spatial_text(
     if not isinstance(spatial, SpatialTextInput):
         raise TypeError("spatial must be a SpatialTextInput")
 
-    for index, char in enumerate(spatial.chars):
-        if not isinstance(char.get("text"), str):
-            raise TextExtractionError(f"spatial character {index} has no string text value")
+    if not getattr(spatial, "_all_text_str", False):
+        for index, char in enumerate(spatial.chars):
+            if not isinstance(char.get("text"), str):
+                raise TextExtractionError(f"spatial character {index} has no string text value")
 
     # Resolve and validate the complete acquisition request before inspecting
     # whether this host happens to contain text.  In particular, an invalid
