@@ -4,6 +4,9 @@ from natural_pdf import PDF
 from natural_pdf.elements.region import Region
 from natural_pdf.flows.region import FlowRegion
 
+# Heavy real-PDF test: runs in the nightly/release tier, not on every PR.
+pytestmark = pytest.mark.slow
+
 
 @pytest.mark.parametrize(
     "pdf_path, selector",

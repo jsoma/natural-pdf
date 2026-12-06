@@ -2,6 +2,9 @@ from pathlib import Path
 
 import pytest
 
+# Heavy real-PDF test: runs in the nightly/release tier, not on every PR.
+pytestmark = pytest.mark.slow
+
 
 def _get_test_pdf_path() -> str:
     root = Path(__file__).resolve().parents[1]

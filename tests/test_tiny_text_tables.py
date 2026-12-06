@@ -4,6 +4,9 @@ import pytest
 
 from natural_pdf import PDF
 
+# Heavy real-PDF test: runs in the nightly/release tier, not on every PR.
+pytestmark = pytest.mark.slow
+
 
 def _get_test_pdf_path() -> str:
     """Return absolute path to the tiny-font sample PDF bundled with the repo."""

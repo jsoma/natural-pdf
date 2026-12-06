@@ -13,6 +13,9 @@ from natural_pdf.analyzers import Guides
 from natural_pdf.flows.region import FlowRegion
 from natural_pdf.tables import TableResult
 
+# Heavy real-PDF test: runs in the nightly/release tier, not on every PR.
+pytestmark = pytest.mark.slow
+
 
 @pytest.fixture(scope="module")
 def built_multi_page():

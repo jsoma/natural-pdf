@@ -9,6 +9,9 @@ import pytest
 from natural_pdf import PDF
 from natural_pdf.analyzers.guides import Guides
 
+# Heavy real-PDF test: runs in the nightly/release tier, not on every PR.
+pytestmark = pytest.mark.slow
+
 
 def find_test_pdf():
     """Find the test PDF file."""

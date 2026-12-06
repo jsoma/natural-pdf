@@ -268,7 +268,9 @@ def _ocr_offsets(page):
 
 
 @pytest.mark.ocr
-@pytest.mark.parametrize("variant", ["original"] + BOX_VARIANTS)
+@pytest.mark.parametrize(
+    "variant", ["original"] + [pytest.param(v, marks=pytest.mark.slow) for v in BOX_VARIANTS]
+)
 def test_ocr_words_land_on_native_words(variant):
     pytest.importorskip("rapidocr")
     dx, dy = _ocr_offsets(_open(variant).pages[0])
@@ -276,6 +278,7 @@ def test_ocr_words_land_on_native_words(variant):
 
 
 @pytest.mark.ocr
+@pytest.mark.slow
 def test_ocr_on_upright_view_of_rotated_page():
     pytest.importorskip("rapidocr")
     dx, dy = _ocr_offsets(_open("rotate90").pages[0].rotate(270))
@@ -383,6 +386,7 @@ def test_region_pdf_whiteout_keeps_the_region_visible(variant, tmp_path):
 
 
 @pytest.mark.ocr
+@pytest.mark.slow
 @pytest.mark.parametrize("variant", BOX_VARIANTS)
 def test_searchable_pdf_text_layer_matches_ocr_words(variant, tmp_path):
     pytest.importorskip("rapidocr")

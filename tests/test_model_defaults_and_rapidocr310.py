@@ -301,9 +301,7 @@ class TestVLMCheckboxModelResolution:
         assert client.chat.completions.create.call_args.kwargs["model"] == "default-cb-vlm"
 
         # 3. Explicit model= overrides default and is forwarded to the client.
-        regions = analyzer.detect_checkboxes(
-            engine="vlm", model="explicit-cb-vlm", classify=False
-        )
+        regions = analyzer.detect_checkboxes(engine="vlm", model="explicit-cb-vlm", classify=False)
         assert len(regions) == 1
         assert client.chat.completions.create.call_args.kwargs["model"] == "explicit-cb-vlm"
 
@@ -357,9 +355,7 @@ class TestVLMCheckboxModelResolution:
 
         # Direct VLMCheckboxOptions without engine/model must also preserve existing regions.
         with pytest.raises(ValueError, match=r"model=.*set_default_client"):
-            analyzer.detect_checkboxes(
-                options=VLMCheckboxOptions(client=client), classify=False
-            )
+            analyzer.detect_checkboxes(options=VLMCheckboxOptions(client=client), classify=False)
 
         mock_page.remove_regions.assert_not_called()
         assert stored_regions == [existing_region]
@@ -720,6 +716,7 @@ class TestRapidOCR310Mapping:
         resolved = _resolve_via_rapidocr_310(params)
         assert resolved["Rec"] == expected_model
 
+    @pytest.mark.slow
     def test_live_ocr_on_needs_ocr_pdf_en_and_latin(self, caplog):
         from natural_pdf import PDF
 

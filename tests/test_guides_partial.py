@@ -1,5 +1,7 @@
 """Test partial guides functionality (only vertical or only horizontal guides)."""
 
+import pytest
+
 from natural_pdf.analyzers.guides import Guides
 
 
@@ -107,6 +109,7 @@ def test_guides_from_headers_then_extract(atlanta_pdf):
         assert df is not None
 
 
+@pytest.mark.slow
 def test_guides_from_headers_default_extracts_with_partial_verticals(pdf_factory):
     """Header-derived vertical-only guides should infer text rows by default."""
     pdf = pdf_factory("pdfs/tiny-text-tables.pdf")
