@@ -90,8 +90,9 @@ def visible_plumber_page(page: Any) -> Any:
     ):
         return page
 
-    import pdfplumber
     from pdfplumber.utils import resolve_all
+
+    from natural_pdf.core.native_page import NativePage
 
     media = _rect(resolve_all(attrs["MediaBox"]))
     raw_crop = resolve_all(attrs.get("CropBox"))
@@ -107,7 +108,7 @@ def visible_plumber_page(page: Any) -> Any:
     clone.cropbox = list(visible)
     setattr(clone, _VISIBLE_RECT_ATTR, visible)
     setattr(clone, _MEDIA_RECT_ATTR, media)
-    return pdfplumber.page.Page(
+    return NativePage(
         page.pdf,
         clone,
         page_number=page.page_number,

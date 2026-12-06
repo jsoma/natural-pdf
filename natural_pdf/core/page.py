@@ -22,7 +22,6 @@ from typing import (
     cast,
 )
 
-import pdfplumber
 from PIL import Image
 
 from natural_pdf.classification.accessors import ClassificationResultAccessorMixin
@@ -1797,7 +1796,9 @@ class Page(
 
         # Rebuild a pdfplumber Page with the new rotation baked in.
         doctop = getattr(self._page, "initial_doctop", 0)
-        rotated_plumber_page = pdfplumber.page.Page(
+        from natural_pdf.core.native_page import NativePage
+
+        rotated_plumber_page = NativePage(
             self._parent._pdf,
             cloned_pdfminer_page,
             page_number=self._page.page_number,
