@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Sequence
+from typing import Any, Dict, List, Sequence, Tuple
 
-from natural_pdf.text.font_style import detect_bold_style, detect_italic_style
+from natural_pdf.text.font_style import (
+    STYLE_EXTRA_KEYS,
+    detect_bold_style,
+    detect_italic_style,
+    detect_style_from_fontname,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -20,34 +25,70 @@ class ElementLoader:
 
     def prepare_native_chars(self, native_chars: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Return augmented copies of the provided native character dictionaries."""
-        prepared: List[Dict[str, Any]] = []
+        if not native_chars:
+            logger.debug("Page %s: Prepared 0 native char dicts.", self._page_number)
+            return []
 
-        for idx, char_dict in enumerate(native_chars or []):
-            missing_keys = [key for key in self._REQUIRED_KEYS if key not in char_dict]
-            if missing_keys:
+        prepared: List[Dict[str, Any]] = []
+        append = prepared.append
+        extra_keys = STYLE_EXTRA_KEYS
+        style_cache: Dict[str, Tuple[bool, bool]] = {}
+
+        for char_dict in native_chars:
+            if (
+                "x0" not in char_dict
+                or "top" not in char_dict
+                or "x1" not in char_dict
+                or "bottom" not in char_dict
+                or "text" not in char_dict
+            ):
+                missing_keys = [key for key in self._REQUIRED_KEYS if key not in char_dict]
                 raise KeyError(
                     f"Page {self._page_number}: native char dict missing keys {missing_keys}: {char_dict}"
                 )
 
             augmented = char_dict.copy()
-            augmented["bold"] = detect_bold_style(augmented)
-            augmented["italic"] = detect_italic_style(augmented)
-            augmented["source"] = augmented.get("source") or "native"
 
-            # Preserve non-stroking color if available
-            if "non_stroking_color" in char_dict:
-                augmented["non_stroking_color"] = char_dict["non_stroking_color"]
+            if augmented.keys().isdisjoint(extra_keys):
+                raw_fontname = augmented.get("fontname")
+                if isinstance(raw_fontname, str):
+                    style = style_cache.get(raw_fontname)
+                    if style is None:
+                        style = detect_style_from_fontname(raw_fontname)
+                        style_cache[raw_fontname] = style
+                    is_bold, is_italic = style
+                elif raw_fontname is None:
+                    is_bold = False
+                    is_italic = False
+                else:
+                    is_bold = detect_bold_style(augmented)
+                    is_italic = detect_italic_style(augmented)
+            else:
+                is_bold = detect_bold_style(augmented)
+                is_italic = detect_italic_style(augmented)
+
+            augmented["bold"] = is_bold
+            augmented["italic"] = is_italic
+            if not augmented.get("source"):
+                augmented["source"] = "native"
 
             # Ensure required defaults exist for downstream grouping
-            augmented.setdefault("upright", True)
-            augmented.setdefault("fontname", "Unknown")
-            augmented.setdefault("size", 0)
-            augmented.setdefault("highlight_color", None)
-            augmented.setdefault("strike", False)
-            augmented.setdefault("underline", False)
-            augmented.setdefault("highlight", False)
+            if "upright" not in augmented:
+                augmented["upright"] = True
+            if "fontname" not in augmented:
+                augmented["fontname"] = "Unknown"
+            if "size" not in augmented:
+                augmented["size"] = 0
+            if "highlight_color" not in augmented:
+                augmented["highlight_color"] = None
+            if "strike" not in augmented:
+                augmented["strike"] = False
+            if "underline" not in augmented:
+                augmented["underline"] = False
+            if "highlight" not in augmented:
+                augmented["highlight"] = False
 
-            prepared.append(augmented)
+            append(augmented)
 
         logger.debug(
             "Page %s: Prepared %d native char dicts.",

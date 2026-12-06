@@ -88,6 +88,7 @@ class ElementManager:
         self._load_text = load_text
         self._raw_char_dicts: Optional[List[Dict[str, Any]]] = None
         self._preserved_elements: Dict[str, List[Any]] = {}
+        self._native_origin_keys_assigned: bool = False
         self._auto_tolerances: Dict[str, float] = {}
         self._word_split_attributes = (
             list(DEFAULT_FONT_ATTRS) if font_attrs is None else list(font_attrs)
@@ -113,12 +114,15 @@ class ElementManager:
         if isinstance(assigned, tuple):
             return assigned
 
-        def _coordinate(name: str) -> Any:
-            value = char.get(name)
-            return round(float(value), 6) if isinstance(value, (int, float)) else value
-
+        x0 = char.get("x0")
+        top = char.get("top")
+        x1 = char.get("x1")
+        bottom = char.get("bottom")
         return (
-            *(_coordinate(name) for name in ("x0", "top", "x1", "bottom")),
+            round(float(x0), 6) if isinstance(x0, (int, float)) else x0,
+            round(float(top), 6) if isinstance(top, (int, float)) else top,
+            round(float(x1), 6) if isinstance(x1, (int, float)) else x1,
+            round(float(bottom), 6) if isinstance(bottom, (int, float)) else bottom,
             char.get("fontname"),
             char.get("size"),
             char.get("source"),
@@ -131,10 +135,96 @@ class ElementManager:
 
         occurrences: Dict[Tuple[Any, ...], int] = {}
         for char in chars:
-            base = cls._char_origin_key(char)[:-1]
+            assigned = char.get("_natural_pdf_origin_key")
+            if isinstance(assigned, tuple):
+                base = assigned[:-1]
+            else:
+                x0 = char.get("x0")
+                top = char.get("top")
+                x1 = char.get("x1")
+                bottom = char.get("bottom")
+                base = (
+                    round(float(x0), 6) if isinstance(x0, (int, float)) else x0,
+                    round(float(top), 6) if isinstance(top, (int, float)) else top,
+                    round(float(x1), 6) if isinstance(x1, (int, float)) else x1,
+                    round(float(bottom), 6) if isinstance(bottom, (int, float)) else bottom,
+                    char.get("fontname"),
+                    char.get("size"),
+                    char.get("source"),
+                )
             ordinal = occurrences.get(base, 0)
             occurrences[base] = ordinal + 1
             char["_natural_pdf_origin_key"] = (*base, ordinal)
+
+    def _has_edited_native_preserved_elements(self) -> bool:
+        """Return True if preserved elements include any user-edited native text."""
+
+        if not self._preserved_elements:
+            return False
+        for word in self._preserved_elements.get("words", ()):
+            if self._element_source(word) in {None, "native", "pdf"} and bool(
+                getattr(word, "_text_user_edited", False)
+            ):
+                return True
+        for char in self._preserved_elements.get("chars", ()):
+            if (
+                self._element_source(char) in {None, "native", "pdf"}
+                and bool(getattr(char, "_text_user_edited", False))
+                and isinstance(getattr(char, "_obj", None), dict)
+            ):
+                return True
+        return False
+
+    def _ensure_native_origin_keys(self, store: Dict[str, List[Any]]) -> None:
+        """Lazily assign deterministic origin keys before native text mutation."""
+
+        if self._native_origin_keys_assigned:
+            return
+
+        chars = store.get("chars", [])
+        if chars:
+            native_char_dicts = [
+                char._obj
+                for char in chars
+                if isinstance(getattr(char, "_obj", None), dict)
+                and self._element_source(char) in {None, "native", "pdf"}
+            ]
+        elif self._raw_char_dicts:
+            native_char_dicts = [
+                char_dict
+                for char_dict in self._raw_char_dicts
+                if char_dict.get("source") in {None, "native", "pdf"}
+            ]
+        else:
+            native_char_dicts = []
+
+        if native_char_dicts:
+            self._assign_native_origin_keys(native_char_dicts)
+
+        raw_chars = self._raw_char_dicts or []
+        for word in store.get("words", ()):
+            if self._element_source(word) in {None, "native", "pdf"} and not hasattr(
+                word, "_native_origin_keys"
+            ):
+                if getattr(word, "_char_dicts", None):
+                    word_char_dicts = [
+                        item for item in word._char_dicts if isinstance(item, dict)
+                    ]
+                elif chars:
+                    word_char_dicts = self._word_char_dicts(word, chars)
+                elif raw_chars:
+                    word_char_dicts = [
+                        raw_chars[idx]
+                        for idx in getattr(word, "_char_indices", ())
+                        if isinstance(idx, int) and 0 <= idx < len(raw_chars)
+                    ]
+                else:
+                    word_char_dicts = []
+                word._native_origin_keys = tuple(
+                    self._char_origin_key(char_dict) for char_dict in word_char_dicts
+                )
+
+        self._native_origin_keys_assigned = True
 
     @staticmethod
     def _element_source(element: Any) -> Optional[str]:
@@ -180,6 +270,20 @@ class ElementManager:
             or self._element_source(char) not in {None, "native", "pdf"}
             or bool(getattr(char, "_text_user_edited", False))
         ]
+
+        if not self._native_origin_keys_assigned and (
+            any(
+                self._element_source(word) in {None, "native", "pdf"}
+                and bool(getattr(word, "_text_user_edited", False))
+                for word in preserved_words
+            )
+            or any(
+                self._element_source(char) in {None, "native", "pdf"}
+                and bool(getattr(char, "_text_user_edited", False))
+                for char in preserved_chars
+            )
+        ):
+            self._ensure_native_origin_keys(store)
 
         preserved: Dict[str, List[Any]] = {
             "words": preserved_words,
@@ -301,11 +405,13 @@ class ElementManager:
         registered_regions = list(self._store.snapshot("regions"))
 
         # 1. Prepare character dictionaries only if loading text
+        has_edited_native = self._has_edited_native_preserved_elements()
         if self._load_text:
             native_chars = getattr(self._page._page, "chars", []) or []
             prepared_char_dicts = self._element_loader.prepare_native_chars(native_chars)
-            self._assign_native_origin_keys(prepared_char_dicts)
-            prepared_char_dicts = self._filter_preserved_native_chars(prepared_char_dicts)
+            if has_edited_native:
+                self._assign_native_origin_keys(prepared_char_dicts)
+                prepared_char_dicts = self._filter_preserved_native_chars(prepared_char_dicts)
         else:
             prepared_char_dicts = []
             logger.debug(f"Page {self._page.number}: Skipping text loading (load_text=False)")
@@ -321,6 +427,17 @@ class ElementManager:
             propagate_decorations=self._decorations.propagate_to_words,
             disable_text_sync=disable_text_sync,
         )
+        if has_edited_native:
+            for word in generated_words:
+                if word.source == "native":
+                    word._native_origin_keys = tuple(
+                        self._char_origin_key(char)
+                        for char in word._char_dicts
+                        if isinstance(char, dict)
+                    )
+            self._native_origin_keys_assigned = True
+        else:
+            self._native_origin_keys_assigned = False
         logger.debug(
             "Page %s: Generated %d words using WordEngine.",
             self._page.number,
@@ -508,12 +625,6 @@ class ElementManager:
         element_data["_char_dicts"] = word_dict.get("_char_dicts", [])  # Store char list
 
         element = TextElement(element_data, self._page)
-        if element.source == "native":
-            element._native_origin_keys = tuple(
-                self._char_origin_key(char)
-                for char in element._char_dicts
-                if isinstance(char, dict)
-            )
         return element
 
     def create_text_elements_from_ocr(
@@ -856,6 +967,8 @@ class ElementManager:
         self, element: TextElement, value: str, store: Dict[str, List[Any]]
     ) -> None:
         chars = self._materialize_chars()
+        if self._element_source(element) in {None, "native", "pdf"}:
+            self._ensure_native_origin_keys(store)
         original_chars = list(chars)
         words = list(store.get("words", []))
         linked_indices = [
@@ -972,6 +1085,8 @@ class ElementManager:
         store: Dict[str, List[Any]],
         chars: List[TextElement],
     ) -> None:
+        if self._element_source(element) in {None, "native", "pdf"}:
+            self._ensure_native_origin_keys(store)
         char_index = chars.index(element)
         affected_words: List[TextElement] = []
         for word in store.get("words", []):
@@ -1030,6 +1145,7 @@ class ElementManager:
             else:
                 self._preserved_elements = {}
             self._raw_char_dicts = None
+            self._native_origin_keys_assigned = False
             self._store.clear(preserve_kinds=("regions",) if preserve_overlays else ())
             if had_content:
                 self._mark_content_mutated()
@@ -1140,6 +1256,13 @@ class ElementManager:
         chars = self._materialize_chars()
         words_to_remove = tuple(words_to_remove)
         chars_to_remove = tuple(chars_to_remove)
+        if not self._native_origin_keys_assigned and (
+            any(self._element_source(word) in {None, "native", "pdf"} for word in words_to_remove)
+            or any(
+                self._element_source(char) in {None, "native", "pdf"} for char in chars_to_remove
+            )
+        ):
+            self._ensure_native_origin_keys(store)
         selected_word_ids = {id(word) for word in words_to_remove}
         selected_char_ids = {id(char) for char in chars_to_remove}
         selected_char_dict_ids = {

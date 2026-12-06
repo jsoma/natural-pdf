@@ -1021,7 +1021,9 @@ class Element(
         """
         self._obj = obj
         self._page = page
-        context = getattr(page, "_context", PDFContext.with_defaults())
+        context = getattr(page, "_context", None)
+        if context is None:
+            context = PDFContext.with_defaults()
         self._init_service_host(context)
 
         # Containers for per-element metadata and analysis results (e.g., classification)
