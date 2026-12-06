@@ -553,6 +553,13 @@ class OCRService:
             and self._is_detection_element(element),
         )
 
+    def _has_custom_create_text_elements(self) -> bool:
+        return (
+            "create_text_elements_from_ocr" in self.__dict__
+            or type(self).create_text_elements_from_ocr
+            is not _DEFAULT_CREATE_TEXT_ELEMENTS_FROM_OCR
+        )
+
     @staticmethod
     def _can_stage_attach(mgr: Any) -> bool:
         return (
@@ -704,7 +711,11 @@ class OCRService:
         get_mgr = getattr(host, "_ocr_element_manager", None)
         mgr = get_mgr() if callable(get_mgr) else None
         converter = getattr(mgr, "_ocr_converter", None) if mgr is not None else None
-        can_attach = self._can_stage_attach(mgr) if mgr is not None else False
+        can_attach = (
+            self._can_stage_attach(mgr)
+            if mgr is not None and not self._has_custom_create_text_elements()
+            else False
+        )
 
         converted_elements: Optional[Tuple[List[Any], List[Any]]] = None
         if converter is None:
@@ -797,6 +808,16 @@ class OCRService:
         staged: _StagedOCRPayload,
         engine_name: Optional[str],
     ) -> List[Any]:
+        if self._has_custom_create_text_elements():
+            return self.create_text_elements_from_ocr(
+                host,
+                staged.results,
+                scale_x=staged.scale_x,
+                scale_y=staged.scale_y,
+                offset_x=staged.offset_x,
+                offset_y=staged.offset_y,
+                engine_name=engine_name,
+            )
         mgr = host._ocr_element_manager()
         if staged.converted_elements is not None and self._can_stage_attach(mgr):
             word_elements, char_elements = staged.converted_elements
@@ -828,95 +849,33 @@ class OCRService:
         Returns the created element list. Invalid payloads raise :class:`OCRError`.
         Used by both cache-hit and fresh-OCR paths to avoid duplication.
         """
-        if _staged is not None:
-            if _staged.engine_type == "vlm":
-                if detect_only:
-                    created = self._attach_staged_elements(host, _staged, engine_name)
-                    self._mark_detection_elements(created)
-                    return created
-
-                from natural_pdf.ocr.vlm_ocr import create_table_regions_from_ocr
-
-                page_obj = getattr(host, "page", host)
-                _ignored_text_results, table_regions = create_table_regions_from_ocr(
-                    page_obj,
-                    _staged.vlm_scaled_results or [],
-                    source_label=engine_name,
-                )
-                if table_regions:
-                    for region in table_regions:
-                        metadata = getattr(region, "metadata", None)
-                        if isinstance(metadata, dict):
-                            metadata["_natural_pdf_ocr_generated"] = True
-                            metadata["ocr_engine"] = engine_name
-                        region._natural_pdf_ocr_generated = True
-                    register_ocr_artifacts(*table_regions)
-
-                try:
-                    return self._attach_staged_elements(host, _staged, engine_name)
-                except Exception:
-                    remover = getattr(page_obj, "remove_regions", None)
-                    if callable(remover) and table_regions:
-                        table_ids = {id(region) for region in table_regions}
-                        remover(predicate=lambda region: id(region) in table_ids)
-                    raise
-
-            created = self._attach_staged_elements(host, _staged, engine_name)
-            if detect_only:
-                self._mark_detection_elements(created)
-            return created
-
-        image_width, image_height = self._normalize_payload_image_size(ocr_payload)
-
-        width, height = self._target_dimensions(host, crop_bbox)
-        scale_x = width / image_width if width else 1.0
-        scale_y = height / image_height if height else 1.0
-
-        if ocr_payload.engine_type == "vlm":
-            from natural_pdf.ocr.vlm_ocr import create_table_regions_from_ocr
-
-            scaled = self._scale_vlm_payload_results(
+        if _staged is None:
+            _staged = self._stage_ocr_payload(
+                host,
                 ocr_payload,
-                image_width=image_width,
-                image_height=image_height,
-                target_width=width,
-                target_height=height,
-                offset_x=offset_x,
-                offset_y=offset_y,
-                min_confidence=min_confidence,
-                detection_only=detect_only,
+                engine_name,
+                min_confidence,
+                offset_x,
+                offset_y,
+                crop_bbox,
+                detect_only=detect_only,
+                destructive=False,
+                strict=True,
             )
+            assert _staged is not None
 
+        if _staged.engine_type == "vlm":
             if detect_only:
-                detection_results = validate_classic_ocr_results(
-                    self._as_detection_results(scaled),
-                    detection_only=True,
-                )
-                created = self.create_text_elements_from_ocr(
-                    host,
-                    detection_results,
-                    scale_x=1.0,
-                    scale_y=1.0,
-                    offset_x=0.0,
-                    offset_y=0.0,
-                    engine_name=engine_name,
-                )
+                created = self._attach_staged_elements(host, _staged, engine_name)
                 self._mark_detection_elements(created)
                 return created
 
-            text_results = [
-                result
-                for result in scaled
-                if str(result.get("source_category", "")).lower() != "table"
-            ]
+            from natural_pdf.ocr.vlm_ocr import create_table_regions_from_ocr
 
-            # Validate every non-table result before table Regions are
-            # registered. A malformed later text entry must not leave an
-            # earlier table partially attached to the page.
             page_obj = getattr(host, "page", host)
             _ignored_text_results, table_regions = create_table_regions_from_ocr(
                 page_obj,
-                scaled,
+                _staged.vlm_scaled_results or [],
                 source_label=engine_name,
             )
             if table_regions:
@@ -929,15 +888,7 @@ class OCRService:
                 register_ocr_artifacts(*table_regions)
 
             try:
-                return self.create_text_elements_from_ocr(
-                    host,
-                    text_results,
-                    scale_x=1.0,
-                    scale_y=1.0,
-                    offset_x=0.0,
-                    offset_y=0.0,
-                    engine_name=engine_name,
-                )
+                return self._attach_staged_elements(host, _staged, engine_name)
             except Exception:
                 # Text construction is normally atomic in ElementManager, but
                 # third-party managers can still fail after table registration.
@@ -947,106 +898,11 @@ class OCRService:
                     table_ids = {id(region) for region in table_regions}
                     remover(predicate=lambda region: id(region) in table_ids)
                 raise
-        else:
-            results = ocr_payload.results
-            if detect_only:
-                # Detection-only output remains selector-visible geometry, but
-                # is explicitly labelled and never replaces recognized text.
-                results = self._as_detection_results(results)
-            created = self.create_text_elements_from_ocr(
-                host,
-                results,
-                scale_x=scale_x,
-                scale_y=scale_y,
-                offset_x=offset_x,
-                offset_y=offset_y,
-                engine_name=engine_name,
-            )
-            if detect_only:
-                self._mark_detection_elements(created)
-            return created
 
-    def _payload_can_refresh_detection(
-        self,
-        host: Any,
-        ocr_payload: Any,
-        engine_name: str,
-        min_confidence: Optional[float],
-        offset_x: float,
-        offset_y: float,
-        crop_bbox: Optional[Tuple[float, float, float, float]] = None,
-    ) -> bool:
-        """Validate detection geometry before replacing prior detections.
-
-        A genuinely empty result is a successful refresh. A non-empty payload
-        whose entries cannot create any bounded detection element is malformed
-        and must leave the previous detection state untouched.
-        """
-
-        try:
-            image_width, image_height = self._normalize_payload_image_size(ocr_payload)
-        except (AttributeError, OCRError):
-            return False
-
-        width, height = self._target_dimensions(host, crop_bbox)
-        scale_x = width / image_width if width else 1.0
-        scale_y = height / image_height if height else 1.0
-        staged_offset_x = offset_x
-        staged_offset_y = offset_y
-
-        if getattr(ocr_payload, "engine_type", None) != "vlm":
-            try:
-                staged_results = validate_classic_ocr_results(
-                    getattr(ocr_payload, "results", None),
-                    detection_only=True,
-                )
-            except OCRError:
-                return False
-            ocr_payload.results = staged_results
-        else:
-            try:
-                staged_results = self._scale_vlm_payload_results(
-                    ocr_payload,
-                    image_width=image_width,
-                    image_height=image_height,
-                    target_width=width,
-                    target_height=height,
-                    offset_x=offset_x,
-                    offset_y=offset_y,
-                    min_confidence=min_confidence,
-                    detection_only=True,
-                )
-            except OCRError:
-                return False
-            scale_x = scale_y = 1.0
-            staged_offset_x = staged_offset_y = 0.0
-
-        if not staged_results:
-            return True
-
-        detection_results = self._as_detection_results(staged_results)
-        if not detection_results:
-            return False
-
-        manager = host._ocr_element_manager()
-        converter = getattr(manager, "_ocr_converter", None)
-        if converter is None:
-            from natural_pdf.core.ocr_converter import OCRConverter
-
-            converter = OCRConverter(getattr(host, "page", host))
-        try:
-            words, _chars = converter.convert(
-                detection_results,
-                scale_x=scale_x,
-                scale_y=scale_y,
-                offset_x=staged_offset_x,
-                offset_y=staged_offset_y,
-                engine_name=engine_name,
-            )
-        except Exception:
-            logger.debug("Failed to validate detection payload.", exc_info=True)
-            return False
-        return bool(words)
+        created = self._attach_staged_elements(host, _staged, engine_name)
+        if detect_only:
+            self._mark_detection_elements(created)
+        return created
 
     def _remove_generated_table_regions(
         self,
@@ -1701,3 +1557,6 @@ class OCRService:
             _prevalidated=(getattr(ocr_payload, "engine_type", None) != "vlm"),
         )
         return created or []
+
+
+_DEFAULT_CREATE_TEXT_ELEMENTS_FROM_OCR = OCRService.create_text_elements_from_ocr

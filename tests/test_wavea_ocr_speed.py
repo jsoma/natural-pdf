@@ -174,6 +174,90 @@ class TestOCRServiceSinglePassValidationAndConversion:
         assert convert_calls == 0
         assert [w.text for w in page.words if w.source == "ocr"] == ["KEEP"]
 
+    def test_direct_process_ocr_payload_supports_unstaged_detect_monkeypatch_and_vlm_rollback(
+        self, monkeypatch, practice_pdf_fresh
+    ):
+        page = practice_pdf_fresh.pages[0]
+        service = page.services.ocr
+
+        # 1. Direct unstaged call (classic + detect_only) stages and attaches once.
+        classic_payload = OCRRunResult(
+            results=[{"bbox": [10, 10, 60, 25], "text": "DIRECT", "confidence": 0.99}],
+            image_size=(200, 200),
+            engine_type="classic",
+        )
+        created = service._process_ocr_payload(
+            page, classic_payload, "rapidocr", None, 0.0, 0.0, None
+        )
+        assert [w.text for w in created] == ["DIRECT"]
+
+        detect_payload = OCRRunResult(
+            results=[{"bbox": [10, 30, 60, 45], "text": None, "confidence": 0.9}],
+            image_size=(200, 200),
+            engine_type="classic",
+        )
+        detected = service._process_ocr_payload(
+            page, detect_payload, "rapidocr", None, 0.0, 0.0, None, detect_only=True
+        )
+        assert len(detected) == 1
+        assert detected[0].is_ocr_detection is True
+
+        # 2. Monkeypatched service.create_text_elements_from_ocr is honored by unified path.
+        calls = []
+        orig_create = service.create_text_elements_from_ocr
+
+        def recording_create(*args, **kwargs):
+            calls.append((args, kwargs))
+            return orig_create(*args, **kwargs)
+
+        monkeypatch.setattr(service, "create_text_elements_from_ocr", recording_create)
+        service._process_ocr_payload(
+            page,
+            OCRRunResult(
+                results=[{"bbox": [70, 10, 120, 25], "text": "PATCHED", "confidence": 0.95}],
+                image_size=(200, 200),
+                engine_type="classic",
+            ),
+            "rapidocr",
+            None,
+            0.0,
+            0.0,
+            None,
+        )
+        assert len(calls) == 1
+
+        # 3. Direct unstaged VLM payload rolls back table regions if text attachment fails.
+        def failing_create(*args, **kwargs):
+            raise RuntimeError("boom during text attach")
+
+        monkeypatch.setattr(service, "create_text_elements_from_ocr", failing_create)
+        vlm_payload = OCRRunResult(
+            results=[
+                {
+                    "bbox": [10, 50, 180, 120],
+                    "text": "col1\tcol2\n1\t2",
+                    "source_category": "table",
+                    "confidence": 0.99,
+                },
+                {
+                    "bbox": [10, 130, 80, 150],
+                    "text": "AFTER_TABLE",
+                    "confidence": 0.98,
+                },
+            ],
+            image_size=(200, 200),
+            engine_type="vlm",
+        )
+        before_tables = [
+            r for r in page.iter_regions() if getattr(r, "_natural_pdf_ocr_generated", False)
+        ]
+        with pytest.raises(RuntimeError, match="boom during text attach"):
+            service._process_ocr_payload(page, vlm_payload, "vlm", None, 0.0, 0.0, None)
+        after_tables = [
+            r for r in page.iter_regions() if getattr(r, "_natural_pdf_ocr_generated", False)
+        ]
+        assert after_tables == before_tables
+
 
 class TestOCRConverterPrePopulatedTextCache:
     """A9 (O5): OCR TextElements skip lazy chars_to_textmap on first .text access."""
