@@ -173,9 +173,8 @@ class TestCIADocExplicitSpaces:
 
             stamp_region = p3.create_region(200, 15, 420, 32)
             assert "Approved for Release: 2019/07/30 C06408441" in stamp_region.extract_text()
-            assert (
-                "Approved for Release: 2019/07/30 C06408441"
-                in stamp_region.extract_text(layout=True)
+            assert "Approved for Release: 2019/07/30 C06408441" in stamp_region.extract_text(
+                layout=True
             )
 
             # Ink-first word boxes stay tightly fitted to ink glyphs
@@ -215,9 +214,13 @@ class TestCIADocExplicitSpaces:
 
             assert glued_plain == []
             assert glued_layout == []
-            assert exact_plain == 23
+            # Plain text merges engine lines that share a row; on one page that
+            # pulls 1-4 pt scan-noise glyphs into the stamp's row.
+            assert exact_plain == 22
             assert exact_layout == 23
-            assert total_spaces >= 2090
+            # Plain text no longer interleaves overlapping scan-noise lines
+            # letter by letter, which accounted for about 430 of the spaces.
+            assert total_spaces >= 1660
         finally:
             pdf.close()
 
@@ -354,10 +357,14 @@ class TestGeneratedSpacesRealPDFs:
 
             assert len(plain.split()) == 302
             assert len(laid_out.split()) == 302
+            # Plain text keeps the word engine's logical order; layout text
+            # runs the visual-to-logical BiDi pass over the char map, which
+            # leaves this footnote marker's brackets reversed.
+            assert "סך כל ההוצאה לצריכה סופית לנפש(2)" in plain
+            assert "סך כל ההוצאה לצריכה סופית לנפש)2(" in laid_out
             for text in (plain, laid_out):
                 assert "סך הכל" in text
                 assert "תוצר מקומי גולמי" in text
-                assert "סך כל ההוצאה לצריכה סופית לנפש)2(" in text
                 assert "בתי מגורים: סך הכל" in text
                 assert "סךהכל" not in text
                 assert "תוצרמקומיגולמי" not in text

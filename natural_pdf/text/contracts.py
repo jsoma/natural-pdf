@@ -159,6 +159,9 @@ class ExtractedText:
 
     text: str
     segments: tuple[SourceTextSegment, ...] = ()
+    # Set when the text is already in logical order (built from word-engine
+    # lines), so the visual-to-logical BiDi transform must not run again.
+    _bidi_resolved: bool = field(default=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.text, str):

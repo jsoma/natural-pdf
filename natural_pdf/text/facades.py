@@ -7,6 +7,7 @@ implement only the small acquisition hooks documented by their mixin.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import replace
 from typing import Any
 
 from natural_pdf.text.contracts import (
@@ -74,6 +75,8 @@ class SpatialTextMixin:
         )
         if not isinstance(result, ExtractedText):
             raise TypeError("_extract_spatial_text_result must return ExtractedText")
+        if result._bidi_resolved and request.bidi:
+            request = replace(request, bidi=False)
         return apply_prepared_text_transform(result.text, request)
 
     def extract_text_result(

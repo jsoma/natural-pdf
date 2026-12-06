@@ -299,10 +299,18 @@ def extract_spatial_text(
             ),
         )
 
+    # Plain text follows the word engine's lines when the host supplied its
+    # words; layout text and bare character inputs keep pdfplumber's char map.
+    from_words = not options.enabled and bool(spatial.words)
     try:
-        chars = list(spatial.chars)
-        chars.sort(key=lambda char: (char.get("top", 0), char.get("x0", 0)))
-        textmap = chars_to_textmap(chars, **layout_kwargs)
+        if from_words:
+            from natural_pdf.text.word_lines import word_line_textmap
+
+            textmap = word_line_textmap(spatial, layout_kwargs)
+        else:
+            chars = list(spatial.chars)
+            chars.sort(key=lambda char: (char.get("top", 0), char.get("x0", 0)))
+            textmap = chars_to_textmap(chars, **layout_kwargs)
         text = textmap.as_string
     except TextExtractionError:
         raise
@@ -324,6 +332,7 @@ def extract_spatial_text(
                 bbox=spatial.bbox,
             ),
         ),
+        _bidi_resolved=from_words,
     )
 
 
@@ -374,7 +383,11 @@ def join_extracted_text(
                 )
             )
         offset += len(result.text)
-    return ExtractedText(text="".join(parts), segments=tuple(segments))
+    return ExtractedText(
+        text="".join(parts),
+        segments=tuple(segments),
+        _bidi_resolved=bool(checked) and all(result._bidi_resolved for result in checked),
+    )
 
 
 __all__ = [
