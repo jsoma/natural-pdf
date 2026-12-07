@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import logging
+import warnings
+import weakref
 from collections.abc import Iterable as IterableABC
 from contextlib import AbstractContextManager, nullcontext
 from typing import TYPE_CHECKING, Any, Iterable, List, Optional, Sequence, Tuple, cast
@@ -13,6 +15,29 @@ from natural_pdf.elements.base import extract_bbox
 from natural_pdf.exceptions import ExclusionError
 
 logger = logging.getLogger(__name__)
+
+# Exclusion callables that have already warned about failing, so a callable that
+# fails on many pages warns once instead of once per page.
+_WARNED_CALLABLES: "weakref.WeakSet[Any]" = weakref.WeakSet()
+
+
+def _warn_callable_failed(exclusion_item: Any, label: str, host: Any, exc: Exception) -> None:
+    try:
+        if exclusion_item in _WARNED_CALLABLES:
+            return
+        _WARNED_CALLABLES.add(exclusion_item)
+    except TypeError:  # not weak-referenceable; warn every time
+        pass
+    page_number = getattr(host, "number", None)
+    where = f"page {page_number}" if page_number is not None else type(host).__name__
+    warnings.warn(
+        f"Exclusion {label!r} failed on {where} ({type(exc).__name__}: {exc}), so nothing "
+        "was excluded there. It is skipped the same way on any other page where it fails; "
+        "this warning is shown once. To exclude nothing on a page without raising, "
+        "return None from the function.",
+        UserWarning,
+        stacklevel=2,
+    )
 
 
 def bind_exclusion_entries_to_host(
@@ -149,14 +174,13 @@ class ExclusionService:
                 try:
                     with context_mgr:
                         result = exclusion_item(host)
-                    normalized = self._normalize_callable_result(host, result, label, debug=debug)
                 except ExclusionError:
                     raise
                 except Exception as exc:
-                    raise ExclusionError(
-                        f"Exclusion callable {exclusion_label!r} failed for "
-                        f"{type(host).__name__}: {exc}"
-                    ) from exc
+                    logger.debug("Exclusion %r failed: %s", exclusion_label, exc, exc_info=True)
+                    _warn_callable_failed(exclusion_item, exclusion_label, host, exc)
+                    continue
+                normalized = self._normalize_callable_result(host, result, label, debug=debug)
                 regions.extend(normalized)
                 continue
 

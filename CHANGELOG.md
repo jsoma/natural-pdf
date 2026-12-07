@@ -13,6 +13,11 @@
 
 - Checkbox detection runs its model on a small bundled numpy runner when
   onnxruntime is not installed (about 1 s a page; same detections).
+- An exclusion function that raises (for example `find_all(...)[-1]` on a page
+  where nothing matches) no longer stops the whole call with `ExclusionError`.
+  The exclusion is skipped on that page, still applies on the others, and one
+  warning names the page and the error. Exclusions that return something other
+  than a region still raise.
 - RapidOCR runs on OpenVINO when onnxruntime is not installed. If neither is
   installed, OCR says to `pip install rapidocr onnxruntime` instead of failing
   inside RapidOCR.

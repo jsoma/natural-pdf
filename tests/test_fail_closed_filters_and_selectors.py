@@ -99,20 +99,22 @@ def test_region_hierarchy_methods_raise_for_malformed_selector(practice_pdf, met
     assert isinstance(caught.value.__cause__, ValueError)
 
 
-def test_raising_exclusion_callable_aborts_extraction_and_restores_context(
-    practice_pdf_fresh,
-):
-    page = practice_pdf_fresh.pages[0]
+def test_raising_exclusion_callable_is_skipped_with_one_warning(practice_pdf_fresh):
+    pdf = practice_pdf_fresh
+    page = pdf.pages[0]
+    expected = page.extract_text()
 
-    def broken_exclusion(_page):
-        raise RuntimeError("exclusion dependency failed")
+    # The pattern from class: [-1] on a page where nothing matches.
+    pdf.add_exclusion(
+        lambda p: p.find_all("line:horizontal[width=99]")[-1].below(),
+        label="below last thick line",
+    )
 
-    page.add_exclusion(broken_exclusion, label="confidential header")
-
-    with pytest.raises(ExclusionError, match="confidential header") as caught:
-        page.extract_text()
-
-    assert isinstance(caught.value.__cause__, RuntimeError)
+    with pytest.warns(UserWarning, match="below last thick line.*page 1.*IndexError") as caught:
+        assert page.extract_text() == expected
+        page.find_all("text")
+        page.find_all("rect")
+    assert len([w for w in caught if "below last thick line" in str(w.message)]) == 1
     assert page._computing_exclusions is False
 
 
@@ -168,3 +170,26 @@ def test_invalid_collection_pseudo_arguments_do_not_broaden_results(practice_pdf
 
     with pytest.raises(ValueError, match="requires"):
         page.find_all(selector)
+
+
+def test_failing_exclusion_still_applies_on_other_pages():
+    from natural_pdf import PDF
+
+    pdf = PDF("pdfs/multipage-table-african-recipes.pdf")
+    try:
+        first, second = pdf.pages[0], pdf.pages[1]
+        second_before = len(second.find_all("text"))
+
+        def top_half_after_page_one(page):
+            if page.index == 0:
+                return page.find_all("line:horizontal[width=99]")[-1].below()
+            return page.region(top=0, bottom=page.height / 2)
+
+        pdf.add_exclusion(top_half_after_page_one, label="top half")
+
+        with pytest.warns(UserWarning, match="top half.*page 1"):
+            assert len(first.find_all("text")) > 0
+        second_after = len(second.find_all("text"))
+        assert 0 < second_after < second_before
+    finally:
+        pdf.close()
