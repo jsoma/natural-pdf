@@ -2648,7 +2648,7 @@ class Page(
         resolution: int = 150,
         verticals: Optional[Iterable[float]] = None,
         horizontals: Optional[Iterable[float]] = None,
-        target_name: str = "page",
+        target_name: Optional[str] = None,
         header_mode: str = "first",
     ) -> Any:
         """Open an interactive Jupyter widget for placing table column and row lines.
@@ -2659,8 +2659,8 @@ class Page(
                 When omitted, an automatic first attempt is proposed.
             horizontals: Optional initial horizontal line coordinates (PDF points).
                 When omitted, an automatic first attempt is proposed.
-            target_name: Variable name used in the generated Python code
-                (default ``"page"``).
+            target_name: Optional variable name to bind in generated code instead of
+                rebuilding ``PDF(...).pages[i]`` standalone.
             header_mode: Preview/DataFrame header handling (``"first"`` or ``"none"``).
 
         Returns:

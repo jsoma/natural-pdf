@@ -599,14 +599,22 @@ export default {
 
       localCommitDepth += 1;
       try {
-        if (nextV !== null) {
-          model.set("verticals", verticals.slice());
-        }
-        if (nextH !== null) {
-          model.set("horizontals", horizontals.slice());
-        }
-        if (typeof model.save_changes === "function") {
-          model.save_changes();
+        if (changedV && changedH && typeof model.send === "function") {
+          model.send({
+            type: "set_lines",
+            verticals: verticals.slice(),
+            horizontals: horizontals.slice(),
+          });
+        } else {
+          if (changedV) {
+            model.set("verticals", verticals.slice());
+          }
+          if (changedH) {
+            model.set("horizontals", horizontals.slice());
+          }
+          if (typeof model.save_changes === "function") {
+            model.save_changes();
+          }
         }
       } finally {
         localCommitDepth -= 1;
@@ -1765,11 +1773,13 @@ export default {
 
     bindModel("change:verticals", () => {
       if (localCommitDepth > 0) return;
+      const incoming = toNumArray(model.get("verticals"));
+      if (arraysEqual(incoming, verticals)) return;
       cancelActiveInteraction();
       undoStack.length = 0;
       redoStack.length = 0;
       updateHistoryButtons();
-      verticals = toNumArray(model.get("verticals"));
+      verticals = incoming;
       if (selected && selected.axis === "v" && selected.index >= verticals.length) {
         selected = null;
       }
@@ -1780,11 +1790,13 @@ export default {
 
     bindModel("change:horizontals", () => {
       if (localCommitDepth > 0) return;
+      const incoming = toNumArray(model.get("horizontals"));
+      if (arraysEqual(incoming, horizontals)) return;
       cancelActiveInteraction();
       undoStack.length = 0;
       redoStack.length = 0;
       updateHistoryButtons();
-      horizontals = toNumArray(model.get("horizontals"));
+      horizontals = incoming;
       if (selected && selected.axis === "h" && selected.index >= horizontals.length) {
         selected = null;
       }

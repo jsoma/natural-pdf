@@ -16,12 +16,14 @@ import logging
 import re
 from io import BytesIO
 from pathlib import Path
+from statistics import median
 from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
 import traitlets
 
 from natural_pdf.guides import Guides
 from natural_pdf.tables.result import TableResult
+from natural_pdf.tables.utils.auto import _column_cuts, _table_lines
 from natural_pdf.utils.visualization import render_plain_page
 
 if TYPE_CHECKING:
@@ -434,6 +436,233 @@ def _drop_empty_slivers(
     return kept
 
 
+_MAX_AUTO_BORDERLESS_HORIZONTALS = 60
+
+
+def _propose_from_lattice_tables(
+    target: Union["Page", "Region"],
+    bounds: Dict[str, float],
+    words: Sequence[Dict[str, Any]],
+) -> Tuple[List[float], List[float]]:
+    """Extract guide coordinates from pdfplumber's lattice table finder."""
+    page = target.page if _is_region(target) else target
+    raw_page = getattr(page, "_page", None)
+    if raw_page is None:
+        return [], []
+
+    bx0, btop, bx1, bbottom = bounds["x0"], bounds["top"], bounds["x1"], bounds["bottom"]
+    try:
+        search_page = raw_page
+        if _is_region(target):
+            search_page = raw_page.crop((bx0, btop, bx1, bbottom))
+        tables = search_page.find_tables(
+            table_settings={"vertical_strategy": "lines", "horizontal_strategy": "lines"}
+        )
+    except Exception:
+        return [], []
+
+    if not tables:
+        return [], []
+
+    # Score candidate tables; keep tables that actually enclose words and form >= 2 cols.
+    scored: List[Tuple[int, float, Any, List[float], List[float], List[Any]]] = []
+    for tbl in tables:
+        cells = getattr(tbl, "cells", None) or []
+        if not cells:
+            continue
+        xs = _drop_empty_slivers(
+            _normalize_coords(
+                [c[0] for c in cells] + [c[2] for c in cells], bx0, bx1, min_spacing=2.0
+            ),
+            words,
+            axis="v",
+            max_sliver=6.0,
+        )
+        # Keep horizontal cell edges that span across the table width so inner
+        # single-column text-highlight rects (e.g. multipage-table.pdf) do not
+        # split multi-line cells into extra rows.
+        tx0_raw = min(c[0] for c in cells)
+        tx1_raw = max(c[2] for c in cells)
+        table_w = max(1.0, tx1_raw - tx0_raw)
+        h_segs = [
+            (y, float(c[0]), float(c[2]))
+            for c in cells
+            for y in (float(c[1]), float(c[3]))
+        ]
+        ys_wide = _cluster_segments_by_coverage(
+            h_segs, tol=2.5, min_coverage=max(20.0, 0.55 * table_w)
+        )
+        if len(ys_wide) >= 2:
+            ys_raw = [min(c[1] for c in cells), *ys_wide, max(c[3] for c in cells)]
+        else:
+            ys_raw = [c[1] for c in cells] + [c[3] for c in cells]
+        ys = _drop_empty_slivers(
+            _normalize_coords(ys_raw, btop, bbottom, min_spacing=2.0),
+            words,
+            axis="h",
+            max_sliver=6.0,
+        )
+        if len(xs) < 2 or len(ys) < 2:
+            continue
+        tx0, ttop, tx1, tbottom = xs[0], ys[0], xs[-1], ys[-1]
+        n_words = sum(
+            1
+            for w in words
+            if tx0 - 2.0 <= (w["x0"] + w["x1"]) / 2.0 <= tx1 + 2.0
+            and ttop - 2.0 <= (w["top"] + w["bottom"]) / 2.0 <= tbottom + 2.0
+        )
+        if n_words == 0:
+            continue
+        scored.append((len(xs) - 1, float(n_words), tbl, xs, ys, cells))
+
+    if not scored:
+        return [], []
+
+    # Pick primary table by (has >= 2 cols, word count, cell count).
+    scored.sort(key=lambda item: (item[0] >= 2, item[1], len(item[3]) * len(item[4])), reverse=True)
+    _, _, _, best_xs, best_ys, _ = scored[0]
+
+    # If multiple vertically stacked tables share the same X span (e.g. each
+    # shaded row band detected as its own lattice table on multipage-table.pdf),
+    # merge their Y boundaries while keeping the common column structure.
+    merged_xs = list(best_xs)
+    merged_ys = list(best_ys)
+    x_tol = max(12.0, 0.05 * (best_xs[-1] - best_xs[0]))
+    for _, _, _, xs, ys, _ in scored[1:]:
+        if abs(xs[0] - best_xs[0]) <= x_tol and abs(xs[-1] - best_xs[-1]) <= x_tol:
+            merged_xs.extend(xs)
+            merged_ys.extend(ys)
+
+    merged_xs = _drop_empty_slivers(
+        _normalize_coords(merged_xs, bx0, bx1, min_spacing=3.0),
+        words,
+        axis="v",
+        max_sliver=6.0,
+    )
+    merged_ys = _drop_empty_slivers(
+        _normalize_coords(merged_ys, btop, bbottom, min_spacing=3.0),
+        words,
+        axis="h",
+        max_sliver=6.0,
+    )
+    return merged_xs, merged_ys
+
+
+def _propose_from_auto_text_grid(
+    target: Union["Page", "Region"],
+    bounds: Dict[str, float],
+) -> Tuple[List[float], List[float]]:
+    """Reuse Natural PDF's auto text-grid detector for borderless tables."""
+    bx0, btop, bx1, bbottom = bounds["x0"], bounds["top"], bounds["x1"], bounds["bottom"]
+    page = target.page if _is_region(target) else target
+
+    def _contains_center(el: Any) -> bool:
+        cx = (float(el.x0) + float(el.x1)) / 2.0
+        cy = (float(el.top) + float(el.bottom)) / 2.0
+        return bx0 <= cx <= bx1 and btop <= cy <= bbottom
+
+    try:
+        raw_words = [
+            w for w in page.words if _contains_center(w) and getattr(w, "text", "").strip()
+        ]
+        if hasattr(page, "_filter_elements_by_exclusions"):
+            raw_words = page._filter_elements_by_exclusions(raw_words)
+    except Exception:
+        return [], []
+
+    if len(raw_words) < 4:
+        return [], []
+
+    height = median(float(w.height) for w in raw_words if float(w.height) > 0) or 10.0
+    lines = _table_lines(raw_words, height)
+    if len(lines) < 2:
+        return [], []
+    cuts = _column_cuts(lines, height)
+    if not cuts:
+        return [], []
+
+    table_words = [w for line in lines for w in line]
+    left_edge = max(bx0, min(float(w.x0) for w in table_words) - 2.0)
+    right_edge = min(bx1, max(float(w.x1) for w in table_words) + 2.0)
+    verticals = _normalize_coords([left_edge, *cuts, right_edge], bx0, bx1, min_spacing=1.5)
+
+    # For very dense borderless tables (> 60 text lines, e.g. tiny-text-tables.pdf),
+    # keep verticals-only guides so Guides.extract_table() delegates to fast text-row
+    # extraction rather than constructing thousands of individual cell regions.
+    if len(lines) > _MAX_AUTO_BORDERLESS_HORIZONTALS:
+        return verticals, []
+
+    horizontals: List[float] = [max(btop, min(float(w.top) for w in lines[0]) - 2.0)]
+    for prev_line, next_line in zip(lines, lines[1:]):
+        prev_bottom = max(float(w.bottom) for w in prev_line)
+        next_top = min(float(w.top) for w in next_line)
+        horizontals.append((prev_bottom + next_top) / 2.0)
+    horizontals.append(min(bbottom, max(float(w.bottom) for w in lines[-1]) + 2.0))
+    horizontals = _normalize_coords(horizontals, btop, bbottom, min_spacing=3.0)
+    return verticals, horizontals
+
+
+def _extend_unboxed_table_rows(
+    horizontals: List[float],
+    verticals: Sequence[float],
+    word_list: Sequence[Dict[str, Any]],
+    bounds: Dict[str, float],
+) -> List[float]:
+    """Enclose an unboxed multi-column header above or contiguous final row below rulings."""
+    if len(horizontals) < 2 or not word_list:
+        return horizontals
+
+    btop, bbottom = bounds["top"], bounds["bottom"]
+    v_left = verticals[0] if verticals else min(w["x0"] for w in word_list)
+    v_right = verticals[-1] if verticals else max(w["x1"] for w in word_list)
+    table_words = [
+        w
+        for w in word_list
+        if v_left - 4.0 <= (w["x0"] + w["x1"]) / 2.0 <= v_right + 4.0
+    ]
+    table_lines = _group_text_lines(table_words)
+    extended = list(horizontals)
+
+    # Only include a header row directly above the top ruling when it has words
+    # in >= 2 distinct columns (avoiding single-line page/section titles).
+    above_lines = [
+        line
+        for line in table_lines
+        if line["bottom"] <= extended[0] + 2.0 and (extended[0] - line["top"]) <= 45.0
+    ]
+    if above_lines and len(verticals) >= 3:
+        cand = above_lines[-1]
+        cols_hit = {
+            idx
+            for w in cand["words"]
+            for idx in range(len(verticals) - 1)
+            if verticals[idx] <= (w["x0"] + w["x1"]) / 2.0 <= verticals[idx + 1]
+        }
+        if len(cols_hit) >= 2:
+            extended.append(max(btop, cand["top"] - 2.0))
+
+    # Walk contiguous lines starting immediately below the last ruling when they
+    # populate >= 2 columns (enclosing a multi-line final row with no bottom border).
+    below_lines = [line for line in table_lines if line["top"] >= extended[-1] - 2.0]
+    if below_lines and (below_lines[0]["top"] - extended[-1]) <= 35.0 and len(verticals) >= 3:
+        first_below_cols = {
+            idx
+            for w in below_lines[0]["words"]
+            for idx in range(len(verticals) - 1)
+            if verticals[idx] <= (w["x0"] + w["x1"]) / 2.0 <= verticals[idx + 1]
+        }
+        if len(first_below_cols) >= 2:
+            last_bottom = below_lines[0]["bottom"]
+            for next_line in below_lines[1:]:
+                if (next_line["top"] - last_bottom) <= 25.0:
+                    last_bottom = max(last_bottom, next_line["bottom"])
+                else:
+                    break
+            extended.append(min(bbottom, last_bottom + 2.0))
+
+    return _normalize_coords(extended, btop, bbottom, min_spacing=3.0)
+
+
 def propose_table_guides(
     target: Union["Page", "Region"],
     bounds: Optional[Dict[str, float]] = None,
@@ -441,14 +670,51 @@ def propose_table_guides(
 ) -> Tuple[List[float], List[float]]:
     """Propose an automatic initial set of vertical and horizontal guide lines.
 
-    Combines vector rulings (from PDF lines and rect edges) with word-gutter
-    column detection and text-line row separation so both ruled and borderless
-    tables open with a usable first attempt.
+    Matches or refines Natural PDF's built-in ``extract_table()`` detection:
+    1. Tries pdfplumber lattice detection first, then splits any wide borderless
+       column spans inside that table using header-safe body word gutters.
+    2. Falls back to Natural PDF's auto text-grid detector (``_table_lines`` +
+       ``_column_cuts``) for borderless tables on pages with prose headers/footers.
+    3. Falls back to vector-ruling + word-gutter + text-line estimation for small
+       cropped regions or unstructured pages.
     """
     b = bounds if bounds is not None else _target_bounds(target)
     word_list = list(words) if words is not None else _extract_target_words(target, b)
     bx0, btop, bx1, bbottom = b["x0"], b["top"], b["x1"], b["bottom"]
 
+    # 1. Lattice table detection (mirrors step 1 of extract_auto_tables)
+    lat_v, lat_h = _propose_from_lattice_tables(target, b, word_list)
+    if len(lat_v) >= 3 and len(lat_h) >= 2:
+        lat_h = _extend_unboxed_table_rows(lat_h, lat_v, word_list, b)
+        # Refine wide borderless spans inside the detected lattice table (e.g.
+        # guides-expenses-sample.pdf where 3 outer boxes contain 11+ columns).
+        y_lo, y_hi = lat_h[0], lat_h[-1]
+        x_lo, x_hi = lat_v[0], lat_v[-1]
+        scoped_words = [
+            w
+            for w in word_list
+            if x_lo - 2.0 <= (w["x0"] + w["x1"]) / 2.0 <= x_hi + 2.0
+            and y_lo - 2.0 <= (w["top"] + w["bottom"]) / 2.0 <= y_hi + 2.0
+        ]
+        verticals = list(lat_v)
+        gutters, header_words = _body_word_gutters(scoped_words)
+        for g0, g1 in gutters:
+            gx = _pick_header_safe_cut(g0, g1, header_words)
+            if (
+                x_lo + 4.0 < gx < x_hi - 4.0
+                and all(abs(gx - vx) >= 8.0 for vx in verticals)
+                and _gutter_splits_words_in_span(gx, verticals, scoped_words)
+            ):
+                verticals.append(gx)
+        verticals = _normalize_coords(verticals, bx0, bx1, min_spacing=4.0)
+        return verticals, lat_h
+
+    # 2. Borderless auto text-grid detection (mirrors step 2 of extract_auto_tables)
+    grid_v, grid_h = _propose_from_auto_text_grid(target, b)
+    if len(grid_v) >= 3:
+        return grid_v, grid_h
+
+    # 3. General vector-ruling + word-gutter fallback (for small regions / custom layouts)
     v_rulings, h_rulings = _collect_vector_rulings(target, b, word_list)
     v_rulings = _drop_empty_slivers(v_rulings, word_list, axis="v")
     h_rulings = _drop_empty_slivers(h_rulings, word_list, axis="h")
@@ -465,8 +731,7 @@ def propose_table_guides(
     cbottom = max(w["bottom"] for w in word_list)
     content_h = max(1.0, cbottom - ctop)
 
-    # --- Verticals: start with vector rulings, fill borderless gaps from body gutters ---
-    verticals: List[float] = list(v_rulings)
+    verticals = list(v_rulings)
     gutters, header_words = _body_word_gutters(word_list)
     for g0, g1 in gutters:
         gx = _pick_header_safe_cut(g0, g1, header_words)
@@ -475,15 +740,12 @@ def propose_table_guides(
         ):
             verticals.append(gx)
 
-    # Ensure outer left/right borders enclose table words.
     if not verticals or min(verticals) > cx0 + 4.0:
         verticals.append(max(bx0, cx0 - 2.0))
     if not verticals or max(verticals) < cx1 - 4.0:
         verticals.append(min(bx1, cx1 + 2.0))
-
     verticals = _normalize_coords(verticals, bx0, bx1, min_spacing=4.0)
 
-    # --- Horizontals: use vector rulings when they span the table and divide rows ---
     text_lines = _group_text_lines(word_list)
     use_h_rulings = False
     if len(h_rulings) >= 2:
@@ -492,48 +754,15 @@ def propose_table_guides(
             lines_inside = [
                 line
                 for line in text_lines
-                if (line["top"] + line["bottom"]) / 2.0 >= h_rulings[0]
-                and (line["top"] + line["bottom"]) / 2.0 <= h_rulings[-1]
+                if h_rulings[0] <= (line["top"] + line["bottom"]) / 2.0 <= h_rulings[-1]
             ]
-            # Avoid collapsing booktabs/framed borderless tables (only 2-3 rules
-            # spanning many text lines) into a single giant body row.
             if len(h_rulings) >= 4 or len(lines_inside) <= len(h_rulings):
                 use_h_rulings = True
 
     if use_h_rulings:
-        horizontals: List[float] = list(h_rulings)
-        # Include header/footer words sitting immediately above/below the rulings
-        # (e.g. an unboxed header row directly above the top table border or a
-        # multi-line final row below the last interior divider).
-        v_left = verticals[0] if verticals else cx0
-        v_right = verticals[-1] if verticals else cx1
-        table_words = [
-            w
-            for w in word_list
-            if (w["x0"] + w["x1"]) / 2.0 >= v_left - 4.0
-            and (w["x0"] + w["x1"]) / 2.0 <= v_right + 4.0
-        ]
-        table_lines = _group_text_lines(table_words)
-        above_words = [
-            w
-            for w in table_words
-            if w["bottom"] <= horizontals[0] + 2.0 and (horizontals[0] - w["top"]) <= 45.0
-        ]
-        if above_words:
-            horizontals.append(max(btop, min(w["top"] for w in above_words) - 2.0))
-
-        # Walk contiguous text lines starting right below the last horizontal ruling
-        # so multi-line final rows (without a bottom border) are enclosed in full
-        # without sweeping in distant page footers.
-        below_lines = [line for line in table_lines if line["top"] >= horizontals[-1] - 2.0]
-        if below_lines and (below_lines[0]["top"] - horizontals[-1]) <= 35.0:
-            last_bottom = below_lines[0]["bottom"]
-            for next_line in below_lines[1:]:
-                if (next_line["top"] - last_bottom) <= 25.0:
-                    last_bottom = max(last_bottom, next_line["bottom"])
-                else:
-                    break
-            horizontals.append(min(bbottom, last_bottom + 2.0))
+        horizontals = _extend_unboxed_table_rows(list(h_rulings), verticals, word_list, b)
+    elif len(text_lines) > _MAX_AUTO_BORDERLESS_HORIZONTALS:
+        horizontals = []
     else:
         horizontals = []
         if text_lines:
@@ -541,8 +770,8 @@ def propose_table_guides(
             for prev_line, next_line in zip(text_lines, text_lines[1:]):
                 horizontals.append((prev_line["bottom"] + next_line["top"]) / 2.0)
             horizontals.append(min(bbottom, text_lines[-1]["bottom"] + 2.0))
+        horizontals = _normalize_coords(horizontals, btop, bbottom, min_spacing=3.0)
 
-    horizontals = _normalize_coords(horizontals, btop, bbottom, min_spacing=3.0)
     return verticals, horizontals
 
 
@@ -571,21 +800,113 @@ def _format_coord_list(coords: Sequence[float]) -> str:
     return "[" + ", ".join(f"{float(c):.1f}" for c in coords) + "]"
 
 
+def _target_binding_preamble(
+    target: Union["Page", "Region"],
+    target_name: str,
+    *,
+    explicit_target_name: bool,
+) -> List[str]:
+    """Build target setup lines so generated code never silently reads the wrong target.
+
+    When the target comes from a file-backed PDF with no in-memory exclusions,
+    OCR/alt-text edits, or custom ``target_name`` override, emits standalone
+    ``PDF(...).pages[idx]`` (and ``page.region(...)`` for regions). Otherwise
+    emits an explicit runtime assertion verifying the bound variable's page index
+    (and bbox for regions) so wrong-page execution fails loudly instead of
+    silently extracting the wrong page.
+    """
+    is_reg = _is_region(target)
+    page = target.page if is_reg else target
+    page_index = int(getattr(page, "index", 0))
+    pdf_obj = getattr(page, "pdf", None)
+
+    can_reconstruct = not explicit_target_name and pdf_obj is not None
+    pdf_path_str: Optional[str] = None
+    if can_reconstruct:
+        raw_source = getattr(pdf_obj, "source_path", None)
+        abs_path = getattr(pdf_obj, "path", None)
+        if isinstance(raw_source, (str, Path)) and Path(str(raw_source)).is_file():
+            pdf_path_str = str(raw_source)
+        elif isinstance(abs_path, (str, Path)) and Path(str(abs_path)).is_file():
+            pdf_path_str = str(abs_path)
+        else:
+            can_reconstruct = False
+
+    if can_reconstruct:
+        has_exclusions = bool(getattr(page, "_exclusions", None)) or bool(
+            getattr(pdf_obj, "_exclusions", None)
+        )
+        has_text_tol = getattr(pdf_obj, "text_tolerance", None) is not None
+        has_alt_regions = False
+        try:
+            has_alt_regions = any(
+                getattr(r, "alt_text", None) is not None for r in page.iter_regions()
+            )
+        except Exception:
+            has_alt_regions = False
+        has_ocr = bool(getattr(page, "_ocr_applied", False))
+        if has_exclusions or has_text_tol or has_alt_regions or has_ocr:
+            can_reconstruct = False
+
+    if can_reconstruct and pdf_path_str is not None:
+        lines = [
+            "from natural_pdf import PDF",
+            "",
+            f"pdf = PDF({pdf_path_str!r})",
+            f"page = pdf.pages[{page_index}]",
+        ]
+        if is_reg:
+            x0, top, x1, bottom = (
+                _round1(target.x0),
+                _round1(target.top),
+                _round1(target.x1),
+                _round1(target.bottom),
+            )
+            lines.append(
+                f"region = page.region(left={x0}, top={top}, right={x1}, bottom={bottom})"
+            )
+        return lines
+
+    if is_reg:
+        bbox = (
+            _round1(target.x0),
+            _round1(target.top),
+            _round1(target.x1),
+            _round1(target.bottom),
+        )
+        return [
+            f"assert {target_name}.page.index == {page_index} "
+            f"and tuple(round(v, 1) for v in {target_name}.bbox) == {bbox!r}, (",
+            f'    f"Expected {target_name} on page index {page_index} with bbox {bbox!r}, "',
+            f'    f"got page index {{{target_name}.page.index}} bbox '
+            f'{{tuple(round(v, 1) for v in {target_name}.bbox)}}"'
+            ")",
+        ]
+
+    return [
+        f"assert {target_name}.index == {page_index}, "
+        f'f"Expected {target_name} index {page_index}, got {{{target_name}.index}}"'
+    ]
+
+
 def _format_builder_code(
     target_name: str,
     verticals: Sequence[float],
     horizontals: Sequence[float],
     header_mode: str,
+    preamble: Optional[Sequence[str]] = None,
 ) -> str:
     """Generate plain Natural PDF Python code matching ``TableBuilder.extract_table()``."""
     v_count = len(verticals)
     h_count = len(horizontals)
     to_df_call = "table.to_df()" if header_mode == "first" else "table.to_df(header=None)"
+    prefix = list(preamble) if preamble else []
 
     # Both axes present with >= 2 lines (standard case)
     if v_count >= 2 and h_count >= 2:
         return "\n".join(
             [
+                *prefix,
                 f"guides = {target_name}.guides(",
                 f"    verticals={_format_coord_list(verticals)},",
                 f"    horizontals={_format_coord_list(horizontals)},",
@@ -599,6 +920,7 @@ def _format_builder_code(
     if v_count >= 2 and h_count == 0:
         return "\n".join(
             [
+                *prefix,
                 f"guides = {target_name}.guides(",
                 f"    verticals={_format_coord_list(verticals)},",
                 ")",
@@ -609,6 +931,7 @@ def _format_builder_code(
     if h_count >= 2 and v_count == 0:
         return "\n".join(
             [
+                *prefix,
                 f"guides = {target_name}.guides(",
                 f"    horizontals={_format_coord_list(horizontals)},",
                 ")",
@@ -621,6 +944,7 @@ def _format_builder_code(
     if v_count >= 1 and h_count >= 1:
         return "\n".join(
             [
+                *prefix,
                 f"guides = {target_name}.guides(",
                 f"    verticals={_format_coord_list(verticals)},",
                 f"    horizontals={_format_coord_list(horizontals)},",
@@ -685,6 +1009,7 @@ class TableBuilder(_WIDGET_BASE):
         self._target = target
         self._resolution = int(resolution)
         default_name = "region" if _is_region(target) else "page"
+        self._explicit_target_name = target_name is not None and bool(str(target_name).strip())
         self._target_name = _validate_target_name(target_name, default_name)
         self._syncing = True
         self._last_table = TableResult([])
@@ -717,6 +1042,26 @@ class TableBuilder(_WIDGET_BASE):
             header_mode=normalized_header,
         )
         self._syncing = False
+        if hasattr(self, "on_msg"):
+            self.on_msg(self._handle_frontend_msg)
+        self._recompute()
+
+    def _handle_frontend_msg(self, _widget: Any, content: Any, _buffers: Any = None) -> None:
+        """Apply batched dual-axis updates (undo/redo/reset) in a single recompute."""
+        if not isinstance(content, dict) or content.get("type") != "set_lines":
+            return
+        new_v = _normalize_coords(
+            content.get("verticals") or [], self.bounds["x0"], self.bounds["x1"]
+        )
+        new_h = _normalize_coords(
+            content.get("horizontals") or [], self.bounds["top"], self.bounds["bottom"]
+        )
+        self._syncing = True
+        try:
+            self.verticals = new_v
+            self.horizontals = new_h
+        finally:
+            self._syncing = False
         self._recompute()
 
     # ------------------------------------------------------------------
@@ -800,6 +1145,26 @@ class TableBuilder(_WIDGET_BASE):
             self.horizontals = list(self.initial_horizontals)
         finally:
             self._syncing = False
+        if hasattr(self, "on_msg"):
+            self.on_msg(self._handle_frontend_msg)
+        self._recompute()
+
+    def _handle_frontend_msg(self, _widget: Any, content: Any, _buffers: Any = None) -> None:
+        """Apply batched dual-axis updates (undo/redo/reset) in a single recompute."""
+        if not isinstance(content, dict) or content.get("type") != "set_lines":
+            return
+        new_v = _normalize_coords(
+            content.get("verticals") or [], self.bounds["x0"], self.bounds["x1"]
+        )
+        new_h = _normalize_coords(
+            content.get("horizontals") or [], self.bounds["top"], self.bounds["bottom"]
+        )
+        self._syncing = True
+        try:
+            self.verticals = new_v
+            self.horizontals = new_h
+        finally:
+            self._syncing = False
         self._recompute()
         return self
 
@@ -846,6 +1211,11 @@ class TableBuilder(_WIDGET_BASE):
                     self.verticals,
                     self.horizontals,
                     self.header_mode,
+                    preamble=_target_binding_preamble(
+                        self._target,
+                        self._target_name,
+                        explicit_target_name=self._explicit_target_name,
+                    ),
                 )
             return
         self._recompute()
@@ -907,6 +1277,11 @@ class TableBuilder(_WIDGET_BASE):
                 self.verticals,
                 self.horizontals,
                 self.header_mode,
+                preamble=_target_binding_preamble(
+                    self._target,
+                    self._target_name,
+                    explicit_target_name=self._explicit_target_name,
+                ),
             )
 
         n_rows = len(rows)

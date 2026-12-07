@@ -371,3 +371,112 @@ def test_fallback_html_escaping_and_header_mode():
     finally:
         pdf.close()
 
+
+def test_full_page_opening_proposal_matches_or_beats_extract_table():
+    """Opening state on pages where extract_table() finds a table must not be worse."""
+    cases = [
+        ("01-practice.pdf", 8, 4),
+        ("guides-ruled-sample.pdf", 9, 5),
+        ("guides-expenses-sample.pdf", 25, 11),
+        ("25006306_INCIDENT_REPORT.pdf-Redacted.pdf", 33, 2),
+        ("July 2023 N4 Temp Logs.pdf", 35, 5),
+    ]
+    for filename, min_rows, min_cols in cases:
+        pdf = PDF(str(PDFS_DIR / filename))
+        try:
+            page = pdf.pages[0]
+            builder = page.table_builder(resolution=72)
+            assert len(builder.preview_rows) >= min_rows, filename
+            assert len(builder.preview_rows[0]) >= min_cols, filename
+            # Standalone exec in an empty namespace matches preview rows
+            _assert_code_roundtrip(builder)
+        finally:
+            pdf.close()
+
+
+def test_generated_code_never_silently_reads_wrong_page_or_region():
+    pdf = PDF(str(PDFS_DIR / "multipage-table.pdf"))
+    try:
+        # Scenario from #12155: page = pdf.pages[0] is already in scope,
+        # while the builder was opened on pdf.pages[1].
+        page0 = pdf.pages[0]
+        page1 = pdf.pages[1]
+        builder = page1.table_builder(resolution=72)
+
+        assert "pdf.pages[1]" in builder.code
+        # Even with page=page0 already in the namespace, exec reads page 1!
+        _assert_code_roundtrip(builder, page=page0)
+        # And in a completely empty namespace, exec still works standalone!
+        _assert_code_roundtrip(builder)
+
+        # Region builder also runs standalone in an empty namespace (no undefined `region`)
+        region = page0.region(left=65, top=65, right=545, bottom=400)
+        reg_builder = region.table_builder(resolution=72)
+        assert "page.region(" in reg_builder.code
+        _assert_code_roundtrip(reg_builder)
+    finally:
+        pdf.close()
+
+
+def test_exclusions_and_explicit_target_name_fail_loudly_on_wrong_target():
+    pdf = PDF(str(PDFS_DIR / "multipage-table.pdf"))
+    try:
+        page0 = pdf.pages[0]
+        page1 = pdf.pages[1]
+        # Add an in-memory exclusion on page 0 -> code must bind existing `page`
+        # with an explicit index assertion rather than silently reopening from disk.
+        header_el = page0.find("text:contains('RECIPE')")
+        assert header_el is not None
+        page0.add_exclusion(header_el)
+
+        builder = page0.table_builder(resolution=72)
+        assert "assert page.index == 0" in builder.code
+        _assert_code_roundtrip(builder, page=page0)
+        with pytest.raises(AssertionError, match="Expected page index 0"):
+            _exec_builder_code(builder.code, page=page1)
+
+        # Explicit target_name on a Region asserts both page index and bbox
+        reg = page0.region(left=65, top=65, right=545, bottom=400)
+        wrong_reg = page0.region(left=10, top=10, right=300, bottom=300)
+        named = reg.table_builder(resolution=72, target_name="my_area")
+        assert "assert my_area.page.index == 0" in named.code
+        _assert_code_roundtrip(named, my_area=reg)
+        with pytest.raises(AssertionError, match="Expected my_area"):
+            _exec_builder_code(named.code, my_area=wrong_reg)
+    finally:
+        pdf.close()
+
+
+def test_batched_frontend_set_lines_runs_single_recompute():
+    pdf = PDF(str(PDFS_DIR / "multipage-table.pdf"))
+    try:
+        page = pdf.pages[0]
+        builder = page.table_builder(resolution=72)
+
+        calls = 0
+        orig_recompute = builder._recompute
+
+        def _counting_recompute():
+            nonlocal calls
+            calls += 1
+            orig_recompute()
+
+        builder._recompute = _counting_recompute
+        builder._handle_frontend_msg(
+            builder,
+            {
+                "type": "set_lines",
+                "verticals": [72.0, 292.6, 540.0],
+                "horizontals": [72.7, 97.4, 241.2],
+            },
+        )
+        assert calls == 1
+        assert builder.verticals == [72.0, 292.6, 540.0]
+        assert builder.horizontals == [72.7, 97.4, 241.2]
+        assert len(builder.preview_rows) == 2
+        assert len(builder.preview_rows[0]) == 2
+        _assert_code_roundtrip(builder)
+    finally:
+        pdf.close()
+
+
