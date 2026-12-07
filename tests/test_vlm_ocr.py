@@ -1362,3 +1362,12 @@ def test_mixed_bbox_and_text_keys_are_kept(family, item):
     results = parse_grounding_response(json.dumps([item]), family=family)
     assert [r["text"] for r in results] == ["Hello World"]
     assert results[0]["bbox"] == [float(v) for v in next(iter(item.values()))]
+
+
+@pytest.mark.parametrize("family", ["gemini", "qwen_vl", "generic"])
+def test_usual_pair_wins_when_an_item_has_both_text_keys(family):
+    from natural_pdf.ocr.vlm_ocr import parse_grounding_response
+
+    item = {"bbox": [10, 20, 40, 80], "text": "printed words", "label": "paragraph"}
+    results = parse_grounding_response(json.dumps([item]), family=family)
+    assert [r["text"] for r in results] == ["printed words"]
