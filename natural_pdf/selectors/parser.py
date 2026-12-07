@@ -802,7 +802,9 @@ def _build_type_filter(selector_type: str) -> Optional[Dict[str, Any]]:
 
 def _make_exists_filter(getter: Callable[[Any], Any]) -> Callable[[Any], bool]:
     def exists_filter(element: Any) -> bool:
-        return getter(element) is not None
+        # A boolean attribute such as `underline` exists on every word; `[underline]` means it is set.
+        value = getter(element)
+        return value is not None and value is not False
 
     return exists_filter
 
@@ -860,7 +862,10 @@ def _make_element_value_getter(
             else:
                 return getattr(element, py_name, None)
         else:
-            # General case for non-region elements
+            # General case for non-region elements. `highlight` is the drawing method on
+            # elements; the decoration flag (named `highlight` in word styles) is `is_highlighted`.
+            if attr_name in ("highlight", "highlighted"):
+                return getattr(element, "is_highlighted", None)
             return getattr(element, py_name, None)
 
     return get_element_value
@@ -913,6 +918,11 @@ def _resolve_aggregate_value(
 # Each builder takes (name, value) and returns (compare_func, op_desc, value).
 
 
+def _selector_bool(text: str) -> bool:
+    """`true`, `1` and `yes` (any case) mean True in a selector; anything else means False."""
+    return text.strip().lower() in ("true", "1", "yes")
+
+
 def _op_equal(name: str, value: Any) -> Tuple[Callable[[Any, Any], bool], str, Any]:
     if name in [
         "color",
@@ -956,6 +966,8 @@ def _op_equal(name: str, value: Any) -> Tuple[Callable[[Any, Any], bool], str, A
         return compare_bool, f"= {value!r}", value
 
     def compare_equal(el_val: Any, sel_val: Any) -> bool:
+        if isinstance(el_val, bool) and isinstance(sel_val, str):
+            return el_val == _selector_bool(sel_val)
         return bool(el_val == sel_val)
 
     return compare_equal, f"= {value!r}", value
@@ -963,6 +975,8 @@ def _op_equal(name: str, value: Any) -> Tuple[Callable[[Any, Any], bool], str, A
 
 def _op_not_equal(name: str, value: Any) -> Tuple[Callable[[Any, Any], bool], str, Any]:
     def compare_not_equal(el_val: Any, sel_val: Any) -> bool:
+        if isinstance(el_val, bool) and isinstance(sel_val, str):
+            return el_val != _selector_bool(sel_val)
         return bool(el_val != sel_val)
 
     return compare_not_equal, f"!= {value!r}", value
