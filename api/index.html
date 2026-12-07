@@ -439,7 +439,7 @@ requires either <code dir="auto">client=...</code> or <code dir="auto">engine='v
 <p><strong>Parameters:</strong></p>
 <ul>
 <li><strong>selector</strong> (<code dir="auto">Optional[str]</code>) – Optional selector to filter tables (not yet implemented).</li>
-<li><strong>merge_across_pages</strong> (<code dir="auto">bool</code>) – Whether to merge tables that span across pages (not yet implemented).</li>
+<li><strong>merge_across_pages</strong> (<code dir="auto">bool</code>) – If True, treat every page as one continuous surface and return a single table, with repeated header rows removed. Same as <code dir="auto">pdf.pages.to_flow().extract_table(merge_headers=True)</code>.</li>
 <li><strong>method</strong> (<code dir="auto">Optional[str]</code>) – Extraction strategy to prefer. Mirrors <code dir="auto">Page.extract_tables</code>.</li>
 <li><strong>table_settings</strong> (<code dir="auto">Optional[dict]</code>) – Per-method configuration forwarded to <code dir="auto">Page.extract_tables</code>.</li>
 </ul>
