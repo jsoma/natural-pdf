@@ -65,6 +65,12 @@ function arraysEqual(a, b) {
   return true;
 }
 
+function toInt(val, fallback = 0) {
+  const n = Number(val);
+  if (Number.isInteger(n)) return n;
+  return Number.isFinite(n) ? Math.trunc(n) : fallback;
+}
+
 function countWordsCrossed(x, words, horizontals) {
   if (!Array.isArray(words) || words.length === 0) return 0;
   const useYBand = Array.isArray(horizontals) && horizontals.length >= 2;
@@ -74,11 +80,11 @@ function countWordsCrossed(x, words, horizontals) {
   for (let i = 0; i < words.length; i++) {
     const w = words[i];
     if (!w) continue;
-    if (useYBand && (w.bottom <= yMin || w.top >= yMax)) continue;
-    const width = w.x1 - w.x0;
-    if (width <= 0) continue;
-    const pad = Math.min(0.5, width * 0.25);
-    if (w.x0 + pad < x && x < w.x1 - pad) {
+    if (useYBand) {
+      const cy = (w.top + w.bottom) / 2;
+      if (cy < yMin || cy > yMax) continue;
+    }
+    if (w.x0 < x - 0.5 && w.x1 > x + 0.5) {
       count += 1;
     }
   }
@@ -151,6 +157,7 @@ export default {
     let verticals = toNumArray(model.get("verticals"));
     let horizontals = toNumArray(model.get("horizontals"));
     let crossingCounts = toNumArray(model.get("crossing_counts"));
+    let previewRowOffset = toInt(model.get("preview_row_offset"), 0);
 
     let mode = "select"; // "select" | "addv" | "addh" | "pan"
     let showWords = true;
@@ -166,7 +173,7 @@ export default {
     let userTransformed = false;
 
     let spaceDown = false;
-    let isHovered = false;
+    let localCommitDepth = 0;
     let drag = null;
     let pendingAdd = null;
     let copyTimer = null;
@@ -295,7 +302,8 @@ export default {
 
     // Interactive Page Canvas Viewport
     const initAspect = (bounds.bottom - bounds.top) / Math.max(1, bounds.x1 - bounds.x0);
-    const initHeight = Math.round(clamp(420 * initAspect + 48, 340, 560));
+    const rawInitHeight = initAspect < 1 ? 480 : 400 * initAspect + 44;
+    const initHeight = Math.round(Math.max(460, Math.min(580, rawInitHeight)));
 
     const viewport = htmlEl("div", { className: "npdf-tb-viewport mode-select" });
     viewport.style.height = `${initHeight}px`;
@@ -451,27 +459,55 @@ export default {
       const pillY = getVerticalPillY();
       const pillX = getHorizontalPillX();
 
+      const vItems = [];
       const vNodes = gVLines.children;
       for (let i = 0; i < vNodes.length; i++) {
         const g = vNodes[i];
         const hit = g.querySelector(".npdf-tb-hit");
         if (hit) hit.setAttribute("stroke-width", hitW);
         const pill = g.querySelector(".npdf-tb-pill-g");
-        if (pill) {
-          const val = Number(g.getAttribute("data-line-value"));
+        const val = Number(g.getAttribute("data-line-value"));
+        const isSel = g.classList.contains("is-selected");
+        vItems.push({ pill, val, isSel });
+      }
+      vItems.sort((a, b) => a.val - b.val);
+      let lastPillX = -Infinity;
+      for (let i = 0; i < vItems.length; i++) {
+        const { pill, val, isSel } = vItems[i];
+        if (!pill) continue;
+        const screenX = (val - vx) * scale;
+        if (!isSel && screenX - lastPillX < 46) {
+          pill.setAttribute("display", "none");
+        } else {
+          pill.removeAttribute("display");
           pill.setAttribute("transform", `translate(${val}, ${pillY}) scale(${invS})`);
+          lastPillX = screenX;
         }
       }
 
+      const hItems = [];
       const hNodes = gHLines.children;
       for (let i = 0; i < hNodes.length; i++) {
         const g = hNodes[i];
         const hit = g.querySelector(".npdf-tb-hit");
         if (hit) hit.setAttribute("stroke-width", hitW);
         const pill = g.querySelector(".npdf-tb-pill-g");
-        if (pill) {
-          const val = Number(g.getAttribute("data-line-value"));
+        const val = Number(g.getAttribute("data-line-value"));
+        const isSel = g.classList.contains("is-selected");
+        hItems.push({ pill, val, isSel });
+      }
+      hItems.sort((a, b) => a.val - b.val);
+      let lastPillY = -Infinity;
+      for (let i = 0; i < hItems.length; i++) {
+        const { pill, val, isSel } = hItems[i];
+        if (!pill) continue;
+        const screenY = (val - vy) * scale;
+        if (!isSel && screenY - lastPillY < 18) {
+          pill.setAttribute("display", "none");
+        } else {
+          pill.removeAttribute("display");
           pill.setAttribute("transform", `translate(${pillX}, ${val}) scale(${invS})`);
+          lastPillY = screenY;
         }
       }
     }
@@ -554,17 +590,28 @@ export default {
       }
       if (nextV !== null) {
         verticals = nextV.slice();
-        // Keep optimistic local crossing counts until Python responds.
-        crossingCounts = verticals.map((x) => countWordsCrossed(x, words, nextH || horizontals));
-        model.set("verticals", verticals.slice());
       }
       if (nextH !== null) {
         horizontals = nextH.slice();
-        model.set("horizontals", horizontals.slice());
       }
-      if (typeof model.save_changes === "function") {
-        model.save_changes();
+      // Keep optimistic local crossing counts until Python responds.
+      crossingCounts = verticals.map((x) => countWordsCrossed(x, words, horizontals));
+
+      localCommitDepth += 1;
+      try {
+        if (nextV !== null) {
+          model.set("verticals", verticals.slice());
+        }
+        if (nextH !== null) {
+          model.set("horizontals", horizontals.slice());
+        }
+        if (typeof model.save_changes === "function") {
+          model.save_changes();
+        }
+      } finally {
+        localCommitDepth -= 1;
       }
+
       renderLines();
       updateStatus();
       updateDeleteButtonPos();
@@ -648,13 +695,19 @@ export default {
     function setSelected(nextSel) {
       selected = nextSel;
       const allLines = svg.querySelectorAll(".npdf-tb-line");
+      let selectedGroup = null;
       for (let i = 0; i < allLines.length; i++) {
         const g = allLines[i];
         const axis = g.getAttribute("data-line-axis");
         const idx = Number(g.getAttribute("data-line-index"));
         const isSel = Boolean(selected && selected.axis === axis && selected.index === idx);
         g.classList.toggle("is-selected", isSel);
+        if (isSel) selectedGroup = g;
       }
+      if (selectedGroup && selectedGroup.parentNode) {
+        selectedGroup.parentNode.appendChild(selectedGroup);
+      }
+      updateScaleVisuals();
       updateDeleteButtonPos();
     }
 
@@ -841,19 +894,35 @@ export default {
       gVLines.innerHTML = "";
 
       const hFrag = document.createDocumentFragment();
+      let selectedHGroup = null;
       for (let i = 0; i < horizontals.length; i++) {
         const isSel = Boolean(selected && selected.axis === "h" && selected.index === i);
-        hFrag.appendChild(buildLineGroup("h", i, horizontals[i], false, isSel));
+        const group = buildLineGroup("h", i, horizontals[i], false, isSel);
+        if (isSel) {
+          selectedHGroup = group;
+        } else {
+          hFrag.appendChild(group);
+        }
       }
+      if (selectedHGroup) hFrag.appendChild(selectedHGroup);
       gHLines.appendChild(hFrag);
 
       const vFrag = document.createDocumentFragment();
+      let selectedVGroup = null;
       for (let i = 0; i < verticals.length; i++) {
         const isCrossed = (crossingCounts[i] || 0) > 0;
         const isSel = Boolean(selected && selected.axis === "v" && selected.index === i);
-        vFrag.appendChild(buildLineGroup("v", i, verticals[i], isCrossed, isSel));
+        const group = buildLineGroup("v", i, verticals[i], isCrossed, isSel);
+        if (isSel) {
+          selectedVGroup = group;
+        } else {
+          vFrag.appendChild(group);
+        }
       }
+      if (selectedVGroup) vFrag.appendChild(selectedVGroup);
       gVLines.appendChild(vFrag);
+
+      updateScaleVisuals();
     }
 
     function hideGhost() {
@@ -908,11 +977,12 @@ export default {
     }
 
     function highlightCell(rowIdx, colIdx) {
+      const bandRow = rowIdx + previewRowOffset;
       if (
         verticals.length < 2 ||
         horizontals.length < 2 ||
-        rowIdx < 0 ||
-        rowIdx + 1 >= horizontals.length ||
+        bandRow < 0 ||
+        bandRow + 1 >= horizontals.length ||
         colIdx < 0 ||
         colIdx + 1 >= verticals.length
       ) {
@@ -920,9 +990,9 @@ export default {
         return;
       }
       const x = verticals[colIdx];
-      const y = horizontals[rowIdx];
+      const y = horizontals[bandRow];
       const w = verticals[colIdx + 1] - x;
-      const h = horizontals[rowIdx + 1] - y;
+      const h = horizontals[bandRow + 1] - y;
       if (w <= 0 || h <= 0) {
         cellHiRect.setAttribute("display", "none");
         return;
@@ -976,6 +1046,10 @@ export default {
 
     function renderPreview() {
       const rows = model.get("preview_rows");
+      const rawOffset = model.get("preview_row_offset");
+      if (rawOffset !== undefined && rawOffset !== null) {
+        previewRowOffset = toInt(rawOffset, 0);
+      }
       const headerMode = model.get("header_mode") === "first" ? "first" : "none";
       headerCheckbox.checked = headerMode === "first";
       clearCellHighlight();
@@ -987,7 +1061,7 @@ export default {
           htmlEl("div", {
             className: "npdf-tb-empty-msg",
             textContent:
-              "No preview rows yet. Place at least 2 vertical and 2 horizontal guide lines to extract a table.",
+              "No preview rows yet. Place at least 2 vertical or 2 horizontal guide lines to extract a table.",
           })
         );
         return;
@@ -1070,7 +1144,16 @@ export default {
     // ---------------- Event Handlers ----------------
     function onToolbarClick(e) {
       const btn = e.target && e.target.closest ? e.target.closest("button") : null;
-      if (!btn || btn.disabled) return;
+      if (!btn) {
+        if (!isEditableTarget(e.target) && !(e.target && e.target.closest && e.target.closest("label"))) {
+          root.focus({ preventScroll: true });
+        }
+        return;
+      }
+      if (btn.disabled) {
+        root.focus({ preventScroll: true });
+        return;
+      }
       const tbMode = btn.getAttribute("data-tb-mode");
       if (tbMode) {
         setMode(tbMode);
@@ -1104,9 +1187,14 @@ export default {
 
     function onHeaderToggle() {
       const nextMode = headerCheckbox.checked ? "first" : "none";
-      model.set("header_mode", nextMode);
-      if (typeof model.save_changes === "function") {
-        model.save_changes();
+      localCommitDepth += 1;
+      try {
+        model.set("header_mode", nextMode);
+        if (typeof model.save_changes === "function") {
+          model.save_changes();
+        }
+      } finally {
+        localCommitDepth -= 1;
       }
       renderPreview();
     }
@@ -1167,6 +1255,7 @@ export default {
 
     function onSvgPointerDown(e) {
       if (e.button !== 0 && e.button !== 1) return;
+      if (drag || pendingAdd) return;
       root.focus({ preventScroll: true });
 
       const wantPan = e.button === 1 || spaceDown || mode === "pan";
@@ -1260,14 +1349,8 @@ export default {
         }
       }
       g.setAttribute("data-line-value", String(newVal));
-      const invS = 1 / scale;
       const pill = g.querySelector(".npdf-tb-pill-g");
       if (pill) {
-        if (d.axis === "v") {
-          pill.setAttribute("transform", `translate(${newVal}, ${getVerticalPillY()}) scale(${invS})`);
-        } else {
-          pill.setAttribute("transform", `translate(${getHorizontalPillX()}, ${newVal}) scale(${invS})`);
-        }
         const txt = pill.querySelector(".npdf-tb-pill-txt");
         if (txt) txt.textContent = String(newVal);
       }
@@ -1275,10 +1358,11 @@ export default {
         const crossed = countWordsCrossed(newVal, words, horizontals) > 0;
         g.classList.toggle("is-crossed", crossed);
       }
+      updateScaleVisuals();
     }
 
     function onWindowPointerMove(e) {
-      if (!drag) return;
+      if (!drag || e.pointerId !== drag.pointerId) return;
 
       if (drag.type === "resize") {
         const nextH = Math.round(clamp(drag.startH + (e.clientY - drag.startClientY), 240, 900));
@@ -1318,7 +1402,7 @@ export default {
     }
 
     function onWindowPointerUp(e) {
-      if (pendingAdd) {
+      if (pendingAdd && e.pointerId === pendingAdd.pointerId) {
         const pa = pendingAdd;
         pendingAdd = null;
         if (Math.hypot(e.clientX - pa.startClientX, e.clientY - pa.startClientY) < 8) {
@@ -1327,7 +1411,7 @@ export default {
         }
       }
 
-      if (!drag) return;
+      if (!drag || e.pointerId !== drag.pointerId) return;
       const d = drag;
       drag = null;
 
@@ -1371,6 +1455,54 @@ export default {
           updateDeleteButtonPos();
         }
       }
+    }
+
+    function onWindowPointerCancel(e) {
+      if (pendingAdd && e.pointerId === pendingAdd.pointerId) {
+        pendingAdd = null;
+        hideGhost();
+      }
+
+      if (!drag || e.pointerId !== drag.pointerId) return;
+      const d = drag;
+      drag = null;
+
+      if (d.type === "resize") {
+        resizer.classList.remove("is-dragging");
+        return;
+      }
+
+      try {
+        if (svg.hasPointerCapture && svg.hasPointerCapture(d.pointerId)) {
+          svg.releasePointerCapture(d.pointerId);
+        }
+      } catch (_) {}
+
+      updateViewportClasses();
+
+      if (d.type === "line") {
+        renderLines();
+        updateDeleteButtonPos();
+      }
+    }
+
+    function cancelActiveInteraction() {
+      if (drag) {
+        const d = drag;
+        drag = null;
+        if (d.type === "resize") {
+          resizer.classList.remove("is-dragging");
+        } else {
+          try {
+            if (svg.hasPointerCapture && svg.hasPointerCapture(d.pointerId)) {
+              svg.releasePointerCapture(d.pointerId);
+            }
+          } catch (_) {}
+          updateViewportClasses();
+        }
+      }
+      pendingAdd = null;
+      hideGhost();
     }
 
     function onSvgPointerMove(e) {
@@ -1425,11 +1557,14 @@ export default {
 
     function onResizerPointerDown(e) {
       if (e.button !== 0) return;
+      if (drag || pendingAdd) return;
       e.preventDefault();
+      root.focus({ preventScroll: true });
       drag = {
         type: "resize",
+        pointerId: e.pointerId,
         startClientY: e.clientY,
-        startH: viewport.getBoundingClientRect().height || 460,
+        startH: viewport.getBoundingClientRect().height || 480,
       };
       resizer.classList.add("is-dragging");
     }
@@ -1454,23 +1589,24 @@ export default {
       clearCellHighlight();
     }
 
-    function onRootPointerEnter() {
-      isHovered = true;
-    }
-
-    function onRootPointerLeave() {
-      isHovered = false;
-    }
-
-    function isWidgetKeyActive(e) {
-      if (isEditableTarget(e.target) || isEditableTarget(document.activeElement)) {
-        return false;
+    function onWindowBlur() {
+      if (spaceDown) {
+        spaceDown = false;
+        updateViewportClasses();
       }
-      return root.contains(document.activeElement) || isHovered;
     }
 
-    function onDocumentKeyDown(e) {
-      if (!isWidgetKeyActive(e)) return;
+    function onRootFocusOut(e) {
+      if (spaceDown && (!e.relatedTarget || !root.contains(e.relatedTarget))) {
+        spaceDown = false;
+        updateViewportClasses();
+      }
+    }
+
+    function onRootKeyDown(e) {
+      if (isEditableTarget(e.target) || isEditableTarget(document.activeElement)) {
+        return;
+      }
 
       const key = e.key;
       const lower = key.toLowerCase();
@@ -1478,6 +1614,7 @@ export default {
 
       if (mod && lower === "z") {
         e.preventDefault();
+        e.stopPropagation();
         if (e.shiftKey) {
           redo();
         } else {
@@ -1487,30 +1624,35 @@ export default {
       }
       if (mod && lower === "y") {
         e.preventDefault();
+        e.stopPropagation();
         redo();
         return;
       }
       if (mod || e.altKey) return;
 
       if (key === " ") {
+        e.preventDefault();
+        e.stopPropagation();
         if (!spaceDown) {
           spaceDown = true;
           hideGhost();
           updateViewportClasses();
         }
-        e.preventDefault();
         return;
       }
 
       if (key === "Delete" || key === "Backspace") {
+        e.preventDefault();
+        e.stopPropagation();
         if (selected) {
-          e.preventDefault();
           deleteSelected();
         }
         return;
       }
 
       if (key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
         if (selected) {
           setSelected(null);
         } else if (mode !== "select") {
@@ -1520,26 +1662,42 @@ export default {
       }
 
       if (lower === "v") {
+        e.preventDefault();
+        e.stopPropagation();
         setMode("select");
       } else if (lower === "c") {
+        e.preventDefault();
+        e.stopPropagation();
         setMode("addv");
       } else if (lower === "r") {
+        e.preventDefault();
+        e.stopPropagation();
         setMode("addh");
       } else if (lower === "h") {
+        e.preventDefault();
+        e.stopPropagation();
         setMode("pan");
       } else if (key === "0") {
+        e.preventDefault();
+        e.stopPropagation();
         fitView();
       } else if (key === "=" || key === "+") {
+        e.preventDefault();
+        e.stopPropagation();
         const { w, h } = getViewportSize();
         zoomAt(1.25, w / 2, h / 2);
-      } else if (key === "-") {
+      } else if (key === "-" || key === "_") {
+        e.preventDefault();
+        e.stopPropagation();
         const { w, h } = getViewportSize();
         zoomAt(1 / 1.25, w / 2, h / 2);
       }
     }
 
-    function onDocumentKeyUp(e) {
+    function onRootKeyUp(e) {
       if (e.key === " " && spaceDown) {
+        e.preventDefault();
+        e.stopPropagation();
         spaceDown = false;
         updateViewportClasses();
       }
@@ -1563,14 +1721,14 @@ export default {
     tableWrap.addEventListener("mouseover", onTableMouseOver);
     tableWrap.addEventListener("mouseleave", onTableMouseLeave);
 
-    root.addEventListener("pointerenter", onRootPointerEnter);
-    root.addEventListener("pointerleave", onRootPointerLeave);
+    root.addEventListener("keydown", onRootKeyDown);
+    root.addEventListener("keyup", onRootKeyUp);
+    root.addEventListener("focusout", onRootFocusOut);
 
     window.addEventListener("pointermove", onWindowPointerMove);
     window.addEventListener("pointerup", onWindowPointerUp);
-    window.addEventListener("pointercancel", onWindowPointerUp);
-    document.addEventListener("keydown", onDocumentKeyDown);
-    document.addEventListener("keyup", onDocumentKeyUp);
+    window.addEventListener("pointercancel", onWindowPointerCancel);
+    window.addEventListener("blur", onWindowBlur);
 
     // ResizeObserver for initial fit and responsive layout
     let ro = null;
@@ -1596,7 +1754,21 @@ export default {
       }
     }
 
+    function syncCrossingCountsFromModel() {
+      const nextCounts = toNumArray(model.get("crossing_counts"));
+      if (!arraysEqual(nextCounts, crossingCounts)) {
+        crossingCounts = nextCounts;
+        renderLines();
+        updateStatus();
+      }
+    }
+
     bindModel("change:verticals", () => {
+      if (localCommitDepth > 0) return;
+      cancelActiveInteraction();
+      undoStack.length = 0;
+      redoStack.length = 0;
+      updateHistoryButtons();
       verticals = toNumArray(model.get("verticals"));
       if (selected && selected.axis === "v" && selected.index >= verticals.length) {
         selected = null;
@@ -1607,6 +1779,11 @@ export default {
     });
 
     bindModel("change:horizontals", () => {
+      if (localCommitDepth > 0) return;
+      cancelActiveInteraction();
+      undoStack.length = 0;
+      redoStack.length = 0;
+      updateHistoryButtons();
       horizontals = toNumArray(model.get("horizontals"));
       if (selected && selected.axis === "h" && selected.index >= horizontals.length) {
         selected = null;
@@ -1622,11 +1799,22 @@ export default {
       updateStatus();
     });
 
+    bindModel("change:preview_row_offset", () => {
+      previewRowOffset = toInt(model.get("preview_row_offset"), 0);
+      clearCellHighlight();
+    });
+
     bindModel("change:preview_rows", () => {
+      syncCrossingCountsFromModel();
       renderPreview();
     });
 
     bindModel("change:header_mode", () => {
+      if (localCommitDepth > 0) return;
+      cancelActiveInteraction();
+      undoStack.length = 0;
+      redoStack.length = 0;
+      updateHistoryButtons();
       renderPreview();
     });
 
@@ -1635,6 +1823,7 @@ export default {
     });
 
     bindModel("change:status_message", () => {
+      syncCrossingCountsFromModel();
       updateStatus();
     });
 
@@ -1681,9 +1870,8 @@ export default {
       }
       window.removeEventListener("pointermove", onWindowPointerMove);
       window.removeEventListener("pointerup", onWindowPointerUp);
-      window.removeEventListener("pointercancel", onWindowPointerUp);
-      document.removeEventListener("keydown", onDocumentKeyDown);
-      document.removeEventListener("keyup", onDocumentKeyUp);
+      window.removeEventListener("pointercancel", onWindowPointerCancel);
+      window.removeEventListener("blur", onWindowBlur);
 
       toolbar.removeEventListener("click", onToolbarClick);
       wordsCheckbox.removeEventListener("change", onWordsToggle);
@@ -1699,8 +1887,9 @@ export default {
       resizer.removeEventListener("pointerdown", onResizerPointerDown);
       tableWrap.removeEventListener("mouseover", onTableMouseOver);
       tableWrap.removeEventListener("mouseleave", onTableMouseLeave);
-      root.removeEventListener("pointerenter", onRootPointerEnter);
-      root.removeEventListener("pointerleave", onRootPointerLeave);
+      root.removeEventListener("keydown", onRootKeyDown);
+      root.removeEventListener("keyup", onRootKeyUp);
+      root.removeEventListener("focusout", onRootFocusOut);
 
       if (typeof model.off === "function") {
         for (const [eventName, handler] of modelBindings) {

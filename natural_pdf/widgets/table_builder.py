@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import html
 import logging
+import re
 from io import BytesIO
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
@@ -43,9 +44,25 @@ except ImportError:
 
 
 def _load_asset_text(path: Path) -> str:
-    if path.exists():
-        return path.read_text(encoding="utf-8")
-    return ""
+    if not path.exists():
+        raise FileNotFoundError(f"Missing TableBuilder frontend asset: {path}")
+    return path.read_text(encoding="utf-8")
+
+
+_TARGET_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$")
+
+
+def _validate_target_name(name: Optional[str], default: str) -> str:
+    if name is None:
+        return default
+    cleaned = str(name).strip()
+    if not cleaned:
+        return default
+    if not _TARGET_NAME_RE.match(cleaned):
+        raise ValueError(
+            f"Invalid target_name {name!r}: expected a Python identifier or dotted attribute name."
+        )
+    return cleaned
 
 
 def _round1(value: float) -> float:
@@ -338,6 +355,9 @@ def _collect_vector_rulings(
         ry0, ry1 = float(rect["top"]), float(rect["bottom"])
         rw = rx1 - rx0
         rh = ry1 - ry0
+        # Ignore full-page/full-target background fill rectangles.
+        if rw >= 0.95 * (bx1 - bx0) and rh >= 0.95 * (bbottom - btop):
+            continue
         if rw <= 2.5:
             _clip_v((rx0 + rx1) / 2.0, ry0, ry1)
         elif rh <= 2.5:
@@ -461,17 +481,28 @@ def propose_table_guides(
 
     verticals = _normalize_coords(verticals, bx0, bx1, min_spacing=4.0)
 
-    # --- Horizontals: use vector rulings when they span the table, else text lines ---
+    # --- Horizontals: use vector rulings when they span the table and divide rows ---
+    text_lines = _group_text_lines(word_list)
     use_h_rulings = False
     if len(h_rulings) >= 2:
         ruling_span = h_rulings[-1] - h_rulings[0]
         if ruling_span >= 0.45 * content_h:
-            use_h_rulings = True
+            lines_inside = [
+                line
+                for line in text_lines
+                if (line["top"] + line["bottom"]) / 2.0 >= h_rulings[0]
+                and (line["top"] + line["bottom"]) / 2.0 <= h_rulings[-1]
+            ]
+            # Avoid collapsing booktabs/framed borderless tables (only 2-3 rules
+            # spanning many text lines) into a single giant body row.
+            if len(h_rulings) >= 4 or len(lines_inside) <= len(h_rulings):
+                use_h_rulings = True
 
     if use_h_rulings:
         horizontals: List[float] = list(h_rulings)
         # Include header/footer words sitting immediately above/below the rulings
-        # (e.g. an unboxed header row directly above the top table border).
+        # (e.g. an unboxed header row directly above the top table border or a
+        # multi-line final row below the last interior divider).
         v_left = verticals[0] if verticals else cx0
         v_right = verticals[-1] if verticals else cx1
         table_words = [
@@ -480,6 +511,7 @@ def propose_table_guides(
             if (w["x0"] + w["x1"]) / 2.0 >= v_left - 4.0
             and (w["x0"] + w["x1"]) / 2.0 <= v_right + 4.0
         ]
+        table_lines = _group_text_lines(table_words)
         above_words = [
             w
             for w in table_words
@@ -487,21 +519,26 @@ def propose_table_guides(
         ]
         if above_words:
             horizontals.append(max(btop, min(w["top"] for w in above_words) - 2.0))
-        below_words = [
-            w
-            for w in table_words
-            if w["top"] >= horizontals[-1] - 2.0 and (w["bottom"] - horizontals[-1]) <= 45.0
-        ]
-        if below_words:
-            horizontals.append(min(bbottom, max(w["bottom"] for w in below_words) + 2.0))
+
+        # Walk contiguous text lines starting right below the last horizontal ruling
+        # so multi-line final rows (without a bottom border) are enclosed in full
+        # without sweeping in distant page footers.
+        below_lines = [line for line in table_lines if line["top"] >= horizontals[-1] - 2.0]
+        if below_lines and (below_lines[0]["top"] - horizontals[-1]) <= 35.0:
+            last_bottom = below_lines[0]["bottom"]
+            for next_line in below_lines[1:]:
+                if (next_line["top"] - last_bottom) <= 25.0:
+                    last_bottom = max(last_bottom, next_line["bottom"])
+                else:
+                    break
+            horizontals.append(min(bbottom, last_bottom + 2.0))
     else:
-        lines = _group_text_lines(word_list)
         horizontals = []
-        if lines:
-            horizontals.append(max(btop, lines[0]["top"] - 2.0))
-            for prev_line, next_line in zip(lines, lines[1:]):
+        if text_lines:
+            horizontals.append(max(btop, text_lines[0]["top"] - 2.0))
+            for prev_line, next_line in zip(text_lines, text_lines[1:]):
                 horizontals.append((prev_line["bottom"] + next_line["top"]) / 2.0)
-            horizontals.append(min(bbottom, lines[-1]["bottom"] + 2.0))
+            horizontals.append(min(bbottom, text_lines[-1]["bottom"] + 2.0))
 
     horizontals = _normalize_coords(horizontals, btop, bbottom, min_spacing=3.0)
     return verticals, horizontals
@@ -627,6 +664,7 @@ class TableBuilder(_WIDGET_BASE):
     initial_horizontals = traitlets.List([]).tag(sync=True)
     header_mode = traitlets.Unicode("first").tag(sync=True)
     preview_rows = traitlets.List([]).tag(sync=True)
+    preview_row_offset = traitlets.Int(0).tag(sync=True)
     code = traitlets.Unicode("").tag(sync=True)
     crossing_counts = traitlets.List([]).tag(sync=True)
     status_message = traitlets.Unicode("").tag(sync=True)
@@ -644,7 +682,8 @@ class TableBuilder(_WIDGET_BASE):
     ) -> None:
         self._target = target
         self._resolution = int(resolution)
-        self._target_name = target_name or ("region" if _is_region(target) else "page")
+        default_name = "region" if _is_region(target) else "page"
+        self._target_name = _validate_target_name(target_name, default_name)
         self._syncing = True
         self._last_table = TableResult([])
 
@@ -683,7 +722,12 @@ class TableBuilder(_WIDGET_BASE):
     # ------------------------------------------------------------------
     @property
     def guides(self) -> Guides:
-        """Return a ``Guides`` instance for the current vertical and horizontal lines."""
+        """Return a ``Guides`` instance for the current vertical and horizontal lines.
+
+        Note: when one axis has only 1 line and the other has >= 1 line,
+        ``builder.extract_table()`` passes ``include_outer_boundaries=True`` to
+        ``guides.extract_table()`` so outer page/region edges complete the grid.
+        """
         return self._target.guides(
             verticals=list(self.verticals) if self.verticals else None,
             horizontals=list(self.horizontals) if self.horizontals else None,
@@ -793,15 +837,37 @@ class TableBuilder(_WIDGET_BASE):
                     self.header_mode = val
                 finally:
                     self._syncing = False
+            # Header mode only affects generated to_df() code, not cell extraction.
+            if not self.error_message:
+                self.code = _format_builder_code(
+                    self._target_name,
+                    self.verticals,
+                    self.horizontals,
+                    self.header_mode,
+                )
+            return
         self._recompute()
 
+    def _compute_preview_row_offset(self, n_preview_rows: int) -> int:
+        """Estimate leading blank horizontal bands stripped by Guides.extract_table()."""
+        if len(self.horizontals) < 2 or len(self.verticals) < 2 or n_preview_rows <= 0:
+            return 0
+        expected_bands = len(self.horizontals) - 1
+        if n_preview_rows >= expected_bands:
+            return 0
+        v_lo, v_hi = self.verticals[0], self.verticals[-1]
+        in_x = [w for w in self.words if v_lo <= (w["x0"] + w["x1"]) / 2.0 <= v_hi]
+        max_offset = expected_bands - n_preview_rows
+        offset = 0
+        for idx in range(max_offset):
+            y0, y1 = self.horizontals[idx], self.horizontals[idx + 1]
+            has_word = any(y0 <= (w["top"] + w["bottom"]) / 2.0 <= y1 for w in in_x)
+            if has_word:
+                break
+            offset += 1
+        return offset
+
     def _recompute(self) -> None:
-        self.code = _format_builder_code(
-            self._target_name,
-            self.verticals,
-            self.horizontals,
-            self.header_mode,
-        )
         crossings = _count_word_crossings(self.verticals, self.horizontals, self.words)
         self.crossing_counts = crossings
 
@@ -814,12 +880,32 @@ class TableBuilder(_WIDGET_BASE):
             error_msg = str(exc)
 
         self._last_table = table
-        rows = [
-            [None if cell is None else str(cell) for cell in row]
-            for row in table
-        ]
+        rows = [[None if cell is None else str(cell) for cell in row] for row in table]
         self.preview_rows = rows
+        self.preview_row_offset = self._compute_preview_row_offset(len(rows))
         self.error_message = error_msg
+
+        if error_msg:
+            to_df_call = (
+                "table.to_df()" if self.header_mode == "first" else "table.to_df(header=None)"
+            )
+            safe_err = error_msg.splitlines()[0]
+            self.code = "\n".join(
+                [
+                    "from natural_pdf.tables import TableResult",
+                    "",
+                    f"# Extraction failed for current lines: {safe_err}",
+                    "table = TableResult([])",
+                    f"df = {to_df_call}",
+                ]
+            )
+        else:
+            self.code = _format_builder_code(
+                self._target_name,
+                self.verticals,
+                self.horizontals,
+                self.header_mode,
+            )
 
         n_rows = len(rows)
         n_cols = len(rows[0]) if rows else 0
@@ -843,38 +929,57 @@ class TableBuilder(_WIDGET_BASE):
                 f"{n_cols} col{'s' if n_cols != 1 else ''}{crossing_note}"
             )
 
-    if not _HAS_ANYWIDGET:
-
-        def _repr_html_(self) -> str:
-            """Static HTML fallback when ``anywidget`` is not installed."""
-            rows_html = ""
-            if self.preview_rows:
+    def _render_fallback_html(self) -> str:
+        """Static HTML representation used when ``anywidget`` is not installed."""
+        rows_html = ""
+        if self.preview_rows:
+            if self.header_mode == "first":
                 header_cells = "".join(
                     f"<th style='border:1px solid #ddd;padding:4px 8px;background:#f5f5f5'>{html.escape(str(c or ''))}</th>"
                     for c in self.preview_rows[0]
                 )
-                body_rows = "".join(
-                    "<tr>"
-                    + "".join(
-                        f"<td style='border:1px solid #ddd;padding:4px 8px'>{html.escape(str(c or ''))}</td>"
-                        for c in row
-                    )
-                    + "</tr>"
-                    for row in self.preview_rows[1:20]
+                thead = f"<thead><tr>{header_cells}</tr></thead>"
+                body_source = self.preview_rows[1:]
+            else:
+                thead = ""
+                body_source = self.preview_rows
+
+            max_preview = 20
+            body_rows = "".join(
+                "<tr>"
+                + "".join(
+                    f"<td style='border:1px solid #ddd;padding:4px 8px'>{html.escape(str(c or ''))}</td>"
+                    for c in row
                 )
-                rows_html = (
-                    f"<table style='border-collapse:collapse;font-size:12px;margin:8px 0'>"
-                    f"<thead><tr>{header_cells}</tr></thead><tbody>{body_rows}</tbody></table>"
-                )
-            return (
-                "<div style='border:1px solid #d0d7de;border-radius:6px;padding:12px;font-family:sans-serif'>"
-                "<p style='margin:0 0 8px'><strong>TableBuilder</strong>: install <code>anywidget</code> "
-                "(<code>pip install anywidget</code>) for interactive line dragging in Jupyter.</p>"
-                f"<div style='font-size:12px;color:#555'>{html.escape(self.status_message)}</div>"
-                f"{rows_html}"
-                f"<pre style='background:#f6f8fa;padding:8px;border-radius:4px;font-size:12px'>{html.escape(self.code)}</pre>"
-                "</div>"
+                + "</tr>"
+                for row in body_source[:max_preview]
             )
+            if len(body_source) > max_preview:
+                col_span = max(1, len(self.preview_rows[0]))
+                extra = len(body_source) - max_preview
+                body_rows += (
+                    f"<tr><td colspan='{col_span}' style='border:1px solid #ddd;padding:4px 8px;"
+                    f"color:#666;font-style:italic'>… {extra} more rows</td></tr>"
+                )
+            rows_html = (
+                f"<table style='border-collapse:collapse;font-size:12px;margin:8px 0'>"
+                f"{thead}<tbody>{body_rows}</tbody></table>"
+            )
+        return (
+            "<div style='border:1px solid #d0d7de;border-radius:6px;padding:12px;font-family:sans-serif'>"
+            "<p style='margin:0 0 8px'><strong>TableBuilder</strong>: install <code>anywidget</code> "
+            "(<code>pip install anywidget</code>) for interactive line dragging in Jupyter.</p>"
+            f"<div style='font-size:12px;color:#555'>{html.escape(self.status_message)}</div>"
+            f"{rows_html}"
+            f"<pre style='background:#f6f8fa;padding:8px;border-radius:4px;font-size:12px'>{html.escape(self.code)}</pre>"
+            "</div>"
+        )
+
+    if not _HAS_ANYWIDGET:
+
+        def _repr_html_(self) -> str:
+            """Static HTML fallback when ``anywidget`` is not installed."""
+            return self._render_fallback_html()
 
 
 __all__ = ["TableBuilder", "propose_table_guides"]
