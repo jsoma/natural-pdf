@@ -526,25 +526,28 @@ class TableService:
             text_copy = dict(text_options)
             # Recursive call to extract_table for each constituent region
             # This handles standard regions via the standard path
-            table_result = region.extract_table(
-                method=method,
-                table_settings=settings_copy,
-                use_ocr=use_ocr,
-                ocr_config=ocr_config,
-                text_options=text_copy,
-                cell_extraction_func=cell_extraction_func,
-                cell_extract=cell_extract,
-                cell_overlap=cell_overlap,
-                cell_newlines=cell_newlines,
-                show_progress=show_progress,
-                content_filter=content_filter,
-                apply_exclusions=apply_exclusions,
-                verticals=verticals,
-                horizontals=horizontals,
-                outer=outer,
-                structure_engine=structure_engine,
-                **kwargs,
-            )
+            # One "No table found" per empty page is noise across a long flow; warn once below.
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", message="No table found", category=UserWarning)
+                table_result = region.extract_table(
+                    method=method,
+                    table_settings=settings_copy,
+                    use_ocr=use_ocr,
+                    ocr_config=ocr_config,
+                    text_options=text_copy,
+                    cell_extraction_func=cell_extraction_func,
+                    cell_extract=cell_extract,
+                    cell_overlap=cell_overlap,
+                    cell_newlines=cell_newlines,
+                    show_progress=show_progress,
+                    content_filter=content_filter,
+                    apply_exclusions=apply_exclusions,
+                    verticals=verticals,
+                    horizontals=horizontals,
+                    outer=outer,
+                    structure_engine=structure_engine,
+                    **kwargs,
+                )
             rows = list(table_result)
             if not rows:
                 continue
@@ -593,11 +596,16 @@ class TableService:
                         auto_warning_pending = True
                         rows = rows[1:]
                     if True in auto_repeat_states and False in auto_repeat_states:
-                        raise ValueError("Inconsistent header pattern detected across segments.")
+                        raise ValueError(
+                            "Inconsistent header pattern detected across segments: some pages "
+                            "repeat the header row and some don't. Pass merge_headers=True to "
+                            "drop only the repeated header rows, or merge_headers=False to keep "
+                            "every row."
+                        )
             elif merge_headers:
                 if header_row is None:
                     header_row = list(rows[0])
-                else:
+                elif _detect_repeated_header(rows):
                     explicit_warning_pending = True
                     rows = rows[1:]
 
@@ -610,6 +618,8 @@ class TableService:
 
             aggregated_rows.extend(rows)
 
+        if not aggregated_rows:
+            warnings.warn("No table found.", UserWarning, stacklevel=2)
         if auto_warning_pending:
             warnings.warn(
                 "Detected repeated headers across FlowRegion segments; removing duplicates.",

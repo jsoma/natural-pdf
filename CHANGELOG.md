@@ -14,6 +14,18 @@
 - A misspelled boolean such as `text[underline=tru]` raises
   `SelectorMatchError` instead of matching like `false`. Accepted values are
   true/false, 1/0 and yes/no, in any case.
+- On a multi-page Flow, `extract_table(merge_headers=True)` dropped the first
+  row of every later page, even on pages that don't repeat the header. On a
+  27-page gift registry it lost 6 real rows. It now drops only rows that
+  match the header.
+- A Flow table no longer prints "No table found." once for every page
+  without a table (170 times on a 340-page blotter). It warns once, and only
+  when no page has a table.
+- The "Inconsistent header pattern" error now says to pass
+  `merge_headers=True` or `merge_headers=False`.
+- `pdf.extract_tables(merge_across_pages=True)` logged "not implemented" and
+  returned per-page tables. It now returns one table for the whole document,
+  the same as `pdf.pages.to_flow().extract_table(merge_headers=True)`.
 
 ## 0.8.0 - 2026-12-07
 

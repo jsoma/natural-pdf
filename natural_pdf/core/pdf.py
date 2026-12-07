@@ -1144,7 +1144,9 @@ class PDF(
 
         Args:
             selector: Optional selector to filter tables (not yet implemented).
-            merge_across_pages: Whether to merge tables that span across pages (not yet implemented).
+            merge_across_pages: If True, treat every page as one continuous surface and return a
+                single table, with repeated header rows removed. Same as
+                ``pdf.pages.to_flow().extract_table(merge_headers=True)``.
             method: Extraction strategy to prefer. Mirrors ``Page.extract_tables``.
             table_settings: Per-method configuration forwarded to ``Page.extract_tables``.
 
@@ -1153,6 +1155,12 @@ class PDF(
         """
         if not hasattr(self, "_pages"):
             raise AttributeError("PDF pages not yet initialized.")
+
+        if merge_across_pages:
+            table = self.pages.to_flow().extract_table(
+                method=method, table_settings=table_settings, merge_headers=True
+            )
+            return [table] if len(table) else []
 
         logger.warning("PDF.extract_tables is not fully implemented yet.")
         all_tables = []
@@ -1170,9 +1178,6 @@ class PDF(
 
         if selector:
             logger.warning("Filtering extracted tables by selector is not implemented.")
-
-        if merge_across_pages:
-            logger.warning("Merging tables across pages is not implemented.")
 
         return all_tables
 
