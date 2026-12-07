@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.8.1 - 2026-12-07
+
+### Fixes
+
+- `text[underline=true]` (lowercase) returned nothing for `underline`,
+  `strike` and `highlight`; only `bold`, `italic` and `checked` accepted it.
+  Boolean attributes now compare as booleans for `=` and `!=`.
+- A bare `[underline]` matched every word, because a `False` flag still
+  counted as present. It now matches only words where the flag is set.
+- `text[highlight]` matched every word, because it read the `.highlight()`
+  drawing method. It now reads `is_highlighted`.
+- A misspelled boolean such as `text[underline=tru]` raises
+  `SelectorMatchError` instead of matching like `false`. Accepted values are
+  true/false, 1/0 and yes/no, in any case.
+
 ## 0.8.0 - 2026-12-07
 
 ### Breaking changes
