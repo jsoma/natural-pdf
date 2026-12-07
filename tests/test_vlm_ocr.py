@@ -1345,3 +1345,20 @@ class TestLayoutStringRouting:
         mock_layout.assert_called_once()
         call_kwargs = mock_layout.call_args[1]
         assert call_kwargs["detection_engine"] is None
+
+
+@pytest.mark.parametrize("family", ["gemini", "qwen_vl", "generic"])
+@pytest.mark.parametrize(
+    "item",
+    [
+        {"box_2d": [20, 10, 45, 500], "text": "Hello World"},
+        {"bbox_2d": [10, 20, 500, 45], "text": "Hello World"},
+        {"bbox": [10, 20, 500, 45], "label": "Hello World"},
+    ],
+)
+def test_mixed_bbox_and_text_keys_are_kept(family, item):
+    from natural_pdf.ocr.vlm_ocr import parse_grounding_response
+
+    results = parse_grounding_response(json.dumps([item]), family=family)
+    assert [r["text"] for r in results] == ["Hello World"]
+    assert results[0]["bbox"] == [float(v) for v in next(iter(item.values()))]

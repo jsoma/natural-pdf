@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.2 - 2026-12-07
+
+### Fixes
+
+- AI OCR dropped every line when Gemini answered with `box_2d` and `text`
+  instead of `box_2d` and `label`, leaving the page with no OCR text. The
+  parser now accepts any of `box_2d`, `bbox_2d` or `bbox` together with
+  either `label` or `text`.
+
 ## 0.8.1 - 2026-12-07
 
 ### Fixes

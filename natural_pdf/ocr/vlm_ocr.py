@@ -133,18 +133,14 @@ def _extract_item(item: dict, family: str) -> Optional[Dict[str, Any]]:
     default_conf = _FAMILY_DEFAULT_CONFIDENCE.get(family, 0.5)
 
     # Define key schemas in priority order based on family
+    # Models mix keys: Gemini sometimes sends box_2d with "text" instead of "label".
     if family in ("qwen_vl", "gemini"):
-        schemas = [
-            ("box_2d", "label"),
-            ("bbox_2d", "label"),
-            ("bbox", "text"),
-        ]
+        bbox_keys = ("box_2d", "bbox_2d", "bbox")
+        text_keys = ("label", "text")
     else:
-        schemas = [
-            ("bbox", "text"),
-            ("bbox_2d", "label"),
-            ("box_2d", "label"),
-        ]
+        bbox_keys = ("bbox", "bbox_2d", "box_2d")
+        text_keys = ("text", "label")
+    schemas = [(b, t) for b in bbox_keys for t in text_keys]
 
     bbox = None
     item_text = None
