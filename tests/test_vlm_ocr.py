@@ -1371,3 +1371,12 @@ def test_usual_pair_wins_when_an_item_has_both_text_keys(family):
     item = {"bbox": [10, 20, 40, 80], "text": "printed words", "label": "paragraph"}
     results = parse_grounding_response(json.dumps([item]), family=family)
     assert [r["text"] for r in results] == ["printed words"]
+
+
+def test_gemini_plain_box_key_is_kept():
+    from natural_pdf.ocr.vlm_ocr import parse_grounding_response
+
+    raw = '```json\n[{"box": [43, 627, 56, 887], "text": "Jungle Health"}]\n```'
+    results = parse_grounding_response(raw, family="gemini")
+    assert [r["text"] for r in results] == ["Jungle Health"]
+    assert results[0]["bbox"] == [43.0, 627.0, 56.0, 887.0]

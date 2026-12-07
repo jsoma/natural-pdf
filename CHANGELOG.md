@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.3 - 2026-12-07
+
+### Fixes
+
+- AI OCR with `gemini-3.5-flash` returned no text: the model answers with a
+  `box` key, which the parser didn't recognise. `box` is now accepted with
+  `text` or `label`.
+
 ## 0.8.2 - 2026-12-07
 
 ### Fixes

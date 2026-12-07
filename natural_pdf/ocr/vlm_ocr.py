@@ -151,6 +151,9 @@ def _extract_item(item: dict, family: str) -> Optional[Dict[str, Any]]:
         ("box_2d", "text"),
         ("bbox_2d", "text"),
         ("bbox", "label"),
+        # gemini-3.5-flash answers with a plain "box" key.
+        ("box", "text"),
+        ("box", "label"),
     ]
 
     bbox = None
