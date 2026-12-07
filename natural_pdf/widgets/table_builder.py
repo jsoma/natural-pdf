@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import html
+import keyword
 import logging
 import re
 from io import BytesIO
@@ -58,7 +59,8 @@ def _validate_target_name(name: Optional[str], default: str) -> str:
     cleaned = str(name).strip()
     if not cleaned:
         return default
-    if not _TARGET_NAME_RE.match(cleaned):
+    parts = cleaned.split(".")
+    if not _TARGET_NAME_RE.match(cleaned) or any(keyword.iskeyword(part) for part in parts):
         raise ValueError(
             f"Invalid target_name {name!r}: expected a Python identifier or dotted attribute name."
         )

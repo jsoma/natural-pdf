@@ -306,8 +306,13 @@ def test_target_name_validation_and_leading_blank_row_offset():
     pdf = PDF(str(PDFS_DIR / "multipage-table.pdf"))
     try:
         page = pdf.pages[0]
-        with pytest.raises(ValueError, match="Invalid target_name"):
-            page.table_builder(resolution=72, target_name="page\nimport os")
+        for bad_name in ("page\nimport os", "class", "page.def", "for.item", "None"):
+            with pytest.raises(ValueError, match="Invalid target_name"):
+                page.table_builder(resolution=72, target_name=bad_name)
+
+        # Valid dotted attribute name compiles cleanly
+        dotted = page.table_builder(resolution=72, target_name="doc.first_page")
+        compile(dotted.code, "builder", "exec")
 
         # Place two empty horizontal bands in top margin above the table
         builder = page.table_builder(
