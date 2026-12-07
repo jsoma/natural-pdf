@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 - 2026-12-07
 
 ### Breaking changes
 
@@ -43,6 +43,35 @@
   is kept, with coordinates outside the page (negative, or past `width` or
   `height`), and `page.extract_text()` still includes it. Pages without a
   CropBox whose MediaBox starts at (0, 0) are unchanged.
+
+- Words are now grouped along each line's text direction using baselines,
+  instead of by box top. Words keep the PDF's own spaces, no longer split inside
+  rotated or letter-spaced text, no longer split on a subset-font prefix
+  (`RVPZFF+ArialMT`) or a skip-ink underline gap, and their boxes end at the
+  last letter instead of the trailing space. On a held-out set of 144 pages,
+  words split between two letters went from 172 to 10 and merged lines from 31
+  to 0.
+- Passing `client=` to layout, checkbox or extraction calls now requires
+  `model=`, or a default set with
+  `natural_pdf.set_default_client(client, model=...)`.
+- Reading a page that was never loaded after `pdf.close()` raises
+  `ClosedPDFError` (a `RuntimeError`).
+
+### Features and performance
+
+- Glyphs drawn twice at the same spot (fake bold, duplicate text layers) are
+  read once. On `mr_175765.pdf` page 5, 36 duplicates are dropped and the
+  heading reads `PARADISE VALLEY POLICE Order Number`. Dotted leaders and
+  underline runs are unaffected.
+- `extract_table()` on dense text-strategy tables is 7-19x faster (a tiny-text
+  page went from 22-27 s to 1.2 s), and line/rect decoration detection is about
+  2x faster, with identical results on 17 PDFs. pdfplumber's table code is
+  adapted under its MIT licence (notice in
+  `natural_pdf/tables/utils/plumber_index.py`).
+- Pages parse lazily on first use, exclusions are evaluated once per page per
+  extract, and `extract_text()` filters characters through a row-bucketed
+  exclusion index (7.2 s to 0.65 s on a page with 307 exclusion regions).
+  Output is byte-identical on a 599-page corpus.
 
 ### Fixes
 
