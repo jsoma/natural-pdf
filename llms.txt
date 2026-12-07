@@ -69,11 +69,11 @@ Natural PDF combines traditional PDF parsing with modern AI capabilities. It pro
 - `page.apply_ocr(engine='rapidocr')` -> Page
 - OCR modes are recognition (default), detection (`detect_only=True`), and
   custom recognition (`function=`); `ocr_function=` is removed and rejected.
-- OCR replacement modes are strict strings: `replace='ocr'` (default),
-  `replace='all'`, or `replace='none'`. Booleans are rejected. Region and Flow
+- OCR replacement modes are strict strings: `replace='all'` (default),
+  `replace='ocr'`, or `replace='none'`. Booleans are rejected. Region and Flow
   replacement is limited to the processed geometry. `detect_only=True`
   refreshes prior detection-only artifacts in scope while preserving native and
-  recognized text; non-default `replace` values are rejected.
+  recognized text; explicit replacement modes other than `"ocr"` are rejected.
 - `pdf.apply_ocr(pages=..., show_progress=...)` -> PDF; collection OCR also
   accepts `max_workers=...`.
 - Guide OCR is scoped through `guides.cells`, `guides.rows`, and
@@ -89,7 +89,7 @@ Natural PDF combines traditional PDF parsing with modern AI capabilities. It pro
 - If one PDF text object spans adjacent values, such as two dates in neighboring columns, split that value with a pattern after extraction instead of duplicating it across cells.
 
 ### OCR Engines
-- `rapidocr`: Default, lightweight ONNX models (~15MB)
+- `rapidocr`: Default, lightweight ONNX models (PP-OCRv6 small, about 32 MB, inside the `rapidocr` package; other languages and sizes download on first use)
 - `paddle`: Fast, CPU-friendly
 - `paddlevl`: VLM-based document understanding (charts, complex layouts)
 - `doctr`: Document-focused OCR
