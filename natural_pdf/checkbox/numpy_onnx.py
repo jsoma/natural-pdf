@@ -2,8 +2,9 @@
 
 Covers the 14 op types used by the YOLO12n checkbox detector:
 Conv, Mul, Sigmoid, Transpose, Reshape, Add, Concat, MatMul, Split, Softmax,
-Resize (nearest), Slice, Sub, Div. A model using anything else raises
-NotImplementedError when it is loaded. Dependency: numpy only.
+Resize (nearest), Slice, Sub, Div. It is not a general ONNX runtime: it
+ignores opset versions and operator domains, so callers must only run the
+model files listed in NUMPY_VERIFIED_SHA256. Dependency: numpy only.
 
     session = NumpySession("model.onnx")   # same calls the detector makes on onnxruntime
     (y,) = session.run(None, {"images": x})
@@ -11,7 +12,26 @@ NotImplementedError when it is loaded. Dependency: numpy only.
 
 from __future__ import annotations
 
+import hashlib
+
 import numpy as np
+
+# Model files checked against onnxruntime (same detections on test pages).
+NUMPY_VERIFIED_SHA256 = frozenset(
+    {
+        # wendys-llc/checkbox-detector, revision v2, checkbox_yolo12n.onnx
+        "009bc514cfed35bb20699530269ca1ed16dadf1a972b1cbb22a4d3958fee4c44",
+    }
+)
+
+
+def file_sha256(path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
 
 # --------------------------------------------------------------------------
 # Protobuf wire-format decoding (just enough for ModelProto)

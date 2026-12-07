@@ -304,15 +304,16 @@ class OnnxCheckboxDetector(CheckboxDetector):
 
                 session = ort.InferenceSession(model_path, providers=["CPUExecutionProvider"])
             else:
-                from .numpy_onnx import NumpySession
+                from .numpy_onnx import NUMPY_VERIFIED_SHA256, NumpySession, file_sha256
 
-                try:
-                    session = NumpySession(model_path)
-                except NotImplementedError as exc:
+                # The numpy runner implements only what the default checkbox model
+                # uses, so it runs that exact file and nothing else.
+                if file_sha256(model_path) not in NUMPY_VERIFIED_SHA256:
                     raise RuntimeError(
-                        f"This checkbox model needs onnxruntime ({exc}). "
+                        "This checkbox model needs onnxruntime. "
                         "Install it with: pip install onnxruntime"
-                    ) from exc
+                    )
+                session = NumpySession(model_path)
             self._session_cache[model_path] = session
         return self._session_cache[model_path]
 

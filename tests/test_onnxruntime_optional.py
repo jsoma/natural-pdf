@@ -167,3 +167,26 @@ def test_checkbox_model_runs_without_onnxruntime(monkeypatch, checkbox_model_pat
     assert isinstance(detector._session_cache[checkbox_model_path], NumpySession)
     assert len(detections) == 7
     assert sum(1 for d in detections if d.get("is_checked")) == 3
+
+
+def test_numpy_runner_refuses_unverified_models(monkeypatch, tmp_path, checkbox_model_path):
+    import shutil
+
+    from natural_pdf.checkbox.onnx_engine import OnnxCheckboxDetector
+
+    _hide(monkeypatch, "onnxruntime")
+    # A valid ONNX file that is not the verified checkbox model: one changed byte.
+    other = tmp_path / "other.onnx"
+    shutil.copyfile(checkbox_model_path, other)
+    data = bytearray(other.read_bytes())
+    data[-1] ^= 1
+    other.write_bytes(bytes(data))
+
+    with pytest.raises(RuntimeError, match="pip install onnxruntime"):
+        OnnxCheckboxDetector()._get_session(str(other))
+
+
+def test_verified_digest_is_the_default_model(checkbox_model_path):
+    from natural_pdf.checkbox.numpy_onnx import NUMPY_VERIFIED_SHA256, file_sha256
+
+    assert file_sha256(checkbox_model_path) in NUMPY_VERIFIED_SHA256
