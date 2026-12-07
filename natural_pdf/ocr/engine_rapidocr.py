@@ -33,9 +33,20 @@ class RapidOCREngine(OCREngine):
         self._rec_initialized: bool = False
         self._pending_detect_only: bool = False
 
+    # Inference backends RapidOCR can run on, in order of preference.
+    _BACKENDS = ("onnxruntime", "openvino")
+
+    @classmethod
+    def _backend(cls) -> Optional[str]:
+        """Return the first installed RapidOCR inference backend, or None."""
+        for name in cls._BACKENDS:
+            if importlib.util.find_spec(name) is not None:
+                return name
+        return None
+
     def is_available(self) -> bool:
-        """Check if the rapidocr library is installed."""
-        return importlib.util.find_spec("rapidocr") is not None
+        """Check that rapidocr and a backend it can run on are installed."""
+        return importlib.util.find_spec("rapidocr") is not None and self._backend() is not None
 
     # Map non-canonical language codes/names to RapidOCR canonical language keys.
     # Canonical keys (e.g. "en", "ch", "fr", "la", "latin") pass through as-is.
@@ -256,7 +267,11 @@ class RapidOCREngine(OCREngine):
 
         alt_versions = [
             ver.value
-            for ver in (ocr_version_enum.PPOCRV6, ocr_version_enum.PPOCRV5, ocr_version_enum.PPOCRV4)
+            for ver in (
+                ocr_version_enum.PPOCRV6,
+                ocr_version_enum.PPOCRV5,
+                ocr_version_enum.PPOCRV4,
+            )
             if ver != ocr_version
             and self._canonical_lang_for_version(
                 raw_lang,
@@ -356,7 +371,9 @@ class RapidOCREngine(OCREngine):
         will_recognize = (not detect_only) and (rapid_opts is None or rapid_opts.use_rec)
 
         req_det = self._parse_model_type(raw_det, "det_model_type", ModelType)
-        req_rec = self._parse_model_type(raw_rec, "rec_model_type", ModelType) if will_recognize else None
+        req_rec = (
+            self._parse_model_type(raw_rec, "rec_model_type", ModelType) if will_recognize else None
+        )
 
         v6_only_sizes = (ModelType.TINY, ModelType.SMALL, ModelType.MEDIUM)
         has_v6_only_size = any(mt in v6_only_sizes for mt in (req_det, req_rec) if mt is not None)
@@ -403,7 +420,14 @@ class RapidOCREngine(OCREngine):
             req_det, ocr_version, "det_model_type", ModelType, OCRVersion
         )
 
-        params: Dict[str, Any] = self._default_onnxruntime_params(options)
+        backend = self._backend()
+        if backend is None or backend == "onnxruntime":
+            params: Dict[str, Any] = self._default_onnxruntime_params(options)
+        else:
+            from rapidocr.utils.typings import EngineType
+
+            engine_type = EngineType(backend)
+            params = {f"{stage}.engine_type": engine_type for stage in ("Det", "Cls", "Rec")}
         if raw_version is not None or ocr_version != OCRVersion.PPOCRV6:
             params["Det.ocr_version"] = ocr_version
         if raw_det is not None or ocr_version != OCRVersion.PPOCRV6:

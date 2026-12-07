@@ -41,8 +41,6 @@ dependencies = [
     "ipywidgets>=7.0.0",
     "python-bidi",
     "matplotlib",
-    "onnxruntime<1.24; python_version < '3.11'",
-    "onnxruntime; python_version >= '3.11'",
     "huggingface_hub",
     "platformdirs",
     "rapidfuzz>=3.14.5",
@@ -52,6 +50,11 @@ dependencies = [
 [project.optional-dependencies]
 ai = [
     "rapidocr>=3.10,<4",
+    # Runs RapidOCR and the checkbox model. Kept out of the core dependencies
+    # because it lags new Python releases, and pip would otherwise fall back to
+    # an old natural-pdf instead of failing.
+    "onnxruntime<1.24; python_version < '3.11'",
+    "onnxruntime; python_version >= '3.11'",
     "torch",
     "torchvision",
     "huggingface_hub>=1.3,<2",

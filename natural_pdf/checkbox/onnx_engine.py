@@ -33,7 +33,8 @@ class OnnxCheckboxDetector(CheckboxDetector):
         self._session_cache: Dict[str, Any] = {}
 
     def is_available(self) -> bool:
-        return importlib.util.find_spec("onnxruntime") is not None
+        # Without onnxruntime the model runs on the bundled numpy runner.
+        return True
 
     def detect(
         self,
@@ -298,12 +299,21 @@ class OnnxCheckboxDetector(CheckboxDetector):
     def _get_session(self, model_path: str) -> Any:
         """Get or create an ONNX runtime session (cached per path)."""
         if model_path not in self._session_cache:
-            import onnxruntime as ort
+            if importlib.util.find_spec("onnxruntime") is not None:
+                import onnxruntime as ort
 
-            self._session_cache[model_path] = ort.InferenceSession(
-                model_path,
-                providers=["CPUExecutionProvider"],
-            )
+                session = ort.InferenceSession(model_path, providers=["CPUExecutionProvider"])
+            else:
+                from .numpy_onnx import NumpySession
+
+                try:
+                    session = NumpySession(model_path)
+                except NotImplementedError as exc:
+                    raise RuntimeError(
+                        f"This checkbox model needs onnxruntime ({exc}). "
+                        "Install it with: pip install onnxruntime"
+                    ) from exc
+            self._session_cache[model_path] = session
         return self._session_cache[model_path]
 
     def _read_class_names(self, session: Any) -> Optional[List[str]]:

@@ -82,9 +82,14 @@ OPTIONAL_DEPENDENCIES: Dict[str, OptionalDependency] = {
     # OCR
     "rapidocr": OptionalDependency(
         "rapidocr",
-        ('pip install "natural-pdf[all]"', "pip install rapidocr"),
+        ('pip install "natural-pdf[all]"', "pip install rapidocr onnxruntime"),
         "Default RapidOCR engine for OCR workflows.",
         package_names=("rapidocr",),
+    ),
+    "onnxruntime": OptionalDependency(
+        "onnxruntime",
+        ('pip install "natural-pdf[all]"', "pip install onnxruntime"),
+        "Runs RapidOCR and the checkbox detection model.",
     ),
     "easyocr": OptionalDependency(
         "easyocr",
@@ -221,6 +226,7 @@ OPTIONAL_DEPENDENCIES: Dict[str, OptionalDependency] = {
 OPTIONAL_DEPENDENCY_GROUPS: Dict[str, tuple[str, ...]] = {
     "ai": (
         "rapidocr",
+        "onnxruntime",
         "torch",
         "torchvision",
         "huggingface_hub",
@@ -235,6 +241,7 @@ OPTIONAL_DEPENDENCY_GROUPS: Dict[str, tuple[str, ...]] = {
     "quality": ("spellchecker", "langdetect"),
     "all": (
         "rapidocr",
+        "onnxruntime",
         "torch",
         "torchvision",
         "huggingface_hub",

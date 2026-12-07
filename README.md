@@ -22,7 +22,7 @@ Need OCR, semantic search, export, or AI-powered extraction? Install what you ne
 ```console
 pip install "natural-pdf[all]"      # Recommended feature-complete install
 pip install "natural-pdf[export]"   # Export helpers only
-pip install rapidocr                # Default OCR backend
+pip install rapidocr onnxruntime    # Default OCR backend
 pip install "natural-pdf[paddle]"   # PaddleOCR stack
 pip install python-doctr            # Doctr OCR engine
 ```

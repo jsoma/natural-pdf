@@ -108,7 +108,7 @@ def test_cli_public_groups_align_with_runtime_extras():
 def test_default_ocr_install_hint_matches_public_contract():
     rapidocr = oi.OPTIONAL_DEPENDENCIES["rapidocr"]
     assert 'pip install "natural-pdf[all]"' in rapidocr.install_hints
-    assert "pip install rapidocr" in rapidocr.install_hints
+    assert "pip install rapidocr onnxruntime" in rapidocr.install_hints
 
 
 def test_docs_describe_all_as_recommended_core_complete_install():

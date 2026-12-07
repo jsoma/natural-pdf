@@ -10,7 +10,8 @@ Install: `pip install "natural-pdf[ai]"`
 
 | Dependency | Packages | What it enables | Install on its own |
 | --- | --- | --- | --- |
-| `rapidocr` | `rapidocr` | Default RapidOCR engine for OCR workflows. | `pip install "natural-pdf[all]"` or `pip install rapidocr` |
+| `rapidocr` | `rapidocr` | Default RapidOCR engine for OCR workflows. | `pip install "natural-pdf[all]"` or `pip install rapidocr onnxruntime` |
+| `onnxruntime` | `onnxruntime` | Runs RapidOCR and the checkbox detection model. | `pip install "natural-pdf[all]"` or `pip install onnxruntime` |
 | `torch` | `torch` | PyTorch runtime used by QA/classification/layout engines. | `pip install "natural-pdf[all]"` or `pip install torch` |
 | `torchvision` | `torchvision` | TorchVision models/utilities used by perception pipelines. | `pip install "natural-pdf[all]"` or `pip install torchvision` |
 | `huggingface_hub` | `huggingface_hub` | Model hub utilities required by AI engines. | `pip install natural-pdf` or `pip install huggingface_hub` |
@@ -26,7 +27,8 @@ Install: `pip install "natural-pdf[all]"`
 
 | Dependency | Packages | What it enables | Install on its own |
 | --- | --- | --- | --- |
-| `rapidocr` | `rapidocr` | Default RapidOCR engine for OCR workflows. | `pip install "natural-pdf[all]"` or `pip install rapidocr` |
+| `rapidocr` | `rapidocr` | Default RapidOCR engine for OCR workflows. | `pip install "natural-pdf[all]"` or `pip install rapidocr onnxruntime` |
+| `onnxruntime` | `onnxruntime` | Runs RapidOCR and the checkbox detection model. | `pip install "natural-pdf[all]"` or `pip install onnxruntime` |
 | `torch` | `torch` | PyTorch runtime used by QA/classification/layout engines. | `pip install "natural-pdf[all]"` or `pip install torch` |
 | `torchvision` | `torchvision` | TorchVision models/utilities used by perception pipelines. | `pip install "natural-pdf[all]"` or `pip install torchvision` |
 | `huggingface_hub` | `huggingface_hub` | Model hub utilities required by AI engines. | `pip install natural-pdf` or `pip install huggingface_hub` |

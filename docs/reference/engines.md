@@ -61,7 +61,7 @@ This page lists the built-in engines only. Third-party plugins registered throug
 | `easyocr` | pip install easyocr |  |
 | `paddle` | pip install "natural-pdf[paddle]" or pip install paddleocr |  |
 | `paddlevl` | pip install "natural-pdf[paddle]" or pip install paddleocr |  |
-| `rapidocr` | pip install "natural-pdf[all]" or pip install rapidocr |  |
+| `rapidocr` | pip install "natural-pdf[all]" or pip install rapidocr onnxruntime |  |
 | `surya` | pip install surya-ocr |  |
 
 ## Capability: `selectors`
@@ -101,6 +101,6 @@ The unified OCR registry behind `page.apply_ocr(engine=...)`. Named VLM-family e
 | `glm_ocr` | vlm_shorthand | included | VLM family: glm_ocr |
 | `paddle` | classic | pip install "natural-pdf[paddle]" or pip install paddleocr | options: `PaddleOCROptions` |
 | `paddlevl` | auto_platform | pip install "natural-pdf[paddle]" or pip install paddleocr | VLM family: paddlevl; options: `PaddleOCRVLOptions` |
-| `rapidocr` | classic | pip install "natural-pdf[all]" or pip install rapidocr | options: `RapidOCROptions` |
+| `rapidocr` | classic | pip install "natural-pdf[all]" or pip install rapidocr onnxruntime | options: `RapidOCROptions` |
 | `surya` | classic | pip install surya-ocr | options: `SuryaOCROptions` |
 | `vlm` | vlm_generic | included |  |

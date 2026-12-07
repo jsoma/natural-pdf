@@ -113,7 +113,7 @@ def _build_registry() -> Dict[str, EngineEntry]:
             engine_type="classic",
             provider=RapidOCREngine,
             options_class=RapidOCROptions,
-            install_hint="pip install rapidocr",
+            install_hint="pip install rapidocr onnxruntime",
         ),
         "surya": EngineEntry(
             engine_type="classic",

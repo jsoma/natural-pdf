@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- `pip install natural-pdf` on a Python that onnxruntime has no build for
+  (3.15, or 3.14 on macOS older than 14) silently installed natural-pdf 0.4.1.
+  onnxruntime is no longer a core dependency; it moved to the `ai` extra, so
+  the plain install now gets the current release on any Python.
+
+### Changes
+
+- Checkbox detection runs its model on a small bundled numpy runner when
+  onnxruntime is not installed (about 1 s a page; same detections).
+- RapidOCR runs on OpenVINO when onnxruntime is not installed. If neither is
+  installed, OCR says to `pip install rapidocr onnxruntime` instead of failing
+  inside RapidOCR.
+
 ## 0.8.3 - 2026-12-07
 
 ### Fixes
