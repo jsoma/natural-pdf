@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 from pathlib import Path
 
 import pandas as pd
@@ -158,11 +159,7 @@ def test_region_table_builder_bounds_and_roundtrip():
         assert builder.preview_rows[0] == ["RECIPE", "INGREDIENTS", "CATEGORY", "DESCRIPTION"]
 
         _assert_code_roundtrip(builder, region=region)
-
-        # Custom target_name flows cleanly into generated code
-        named = region.table_builder(resolution=72, target_name="my_area")
-        assert "my_area.guides(" in named.code
-        _assert_code_roundtrip(named, my_area=region)
+        _assert_code_roundtrip(builder)
     finally:
         pdf.close()
 
@@ -302,19 +299,11 @@ def test_region_sparse_and_init_header_none():
         pdf.close()
 
 
-def test_target_name_validation_and_leading_blank_row_offset():
+def test_leading_blank_row_offset():
     pdf = PDF(str(PDFS_DIR / "multipage-table.pdf"))
     try:
         page = pdf.pages[0]
-        for bad_name in ("page\nimport os", "class", "page.def", "for.item", "None"):
-            with pytest.raises(ValueError, match="Invalid target_name"):
-                page.table_builder(resolution=72, target_name=bad_name)
-
-        # Valid dotted attribute name compiles cleanly
-        dotted = page.table_builder(resolution=72, target_name="doc.first_page")
-        compile(dotted.code, "builder", "exec")
-
-        # Place two empty horizontal bands in top margin above the table
+        # Place three empty horizontal bands in top margin above the table
         builder = page.table_builder(
             resolution=72,
             verticals=[72.0, 180.5, 292.6, 389.0, 540.0],
@@ -379,7 +368,7 @@ def test_full_page_opening_proposal_matches_or_beats_extract_table():
         ("guides-ruled-sample.pdf", 9, 5),
         ("guides-expenses-sample.pdf", 25, 11),
         ("25006306_INCIDENT_REPORT.pdf-Redacted.pdf", 33, 2),
-        ("July 2023 N4 Temp Logs.pdf", 35, 5),
+        ("July 2023 N4 Temp Logs.pdf", 41, 5),
     ]
     for filename, min_rows, min_cols in cases:
         pdf = PDF(str(PDFS_DIR / filename))
@@ -418,33 +407,62 @@ def test_generated_code_never_silently_reads_wrong_page_or_region():
         pdf.close()
 
 
-def test_exclusions_and_explicit_target_name_fail_loudly_on_wrong_target():
+def test_live_target_guard_rejects_different_document_or_missing_exclusions():
     pdf = PDF(str(PDFS_DIR / "multipage-table.pdf"))
+    other_pdf = PDF(str(PDFS_DIR / "01-practice.pdf"))
+    fresh_same_pdf = PDF(str(PDFS_DIR / "multipage-table.pdf"))
+    mem_pdf_a = PDF(io.BytesIO((PDFS_DIR / "multipage-table.pdf").read_bytes()))
+    mem_pdf_b = PDF(io.BytesIO((PDFS_DIR / "01-practice.pdf").read_bytes()))
     try:
         page0 = pdf.pages[0]
         page1 = pdf.pages[1]
-        # Add an in-memory exclusion on page 0 -> code must bind existing `page`
-        # with an explicit index assertion rather than silently reopening from disk.
+        other_page0 = other_pdf.pages[0]
+
+        # 1. File-backed page with in-memory exclusion: checks document path,
+        #    live PDF identity, and page index.
         header_el = page0.find("text:contains('RECIPE')")
         assert header_el is not None
         page0.add_exclusion(header_el)
 
-        builder = page0.table_builder(resolution=72)
-        assert "assert page.index == 0" in builder.code
-        _assert_code_roundtrip(builder, page=page0)
-        with pytest.raises(AssertionError, match="Expected page index 0"):
-            _exec_builder_code(builder.code, page=page1)
+        ex_builder = page0.table_builder(resolution=72)
+        assert "in-memory edits" in ex_builder.code
+        assert str(pdf.path) in ex_builder.code
+        assert "id(page.pdf) ==" in ex_builder.code
+        _assert_code_roundtrip(ex_builder, page=page0)
+        # Same index, different document -> fails loudly
+        with pytest.raises(AssertionError, match="Expected page bound to document"):
+            _exec_builder_code(ex_builder.code, page=other_page0)
+        # Same file freshly reopened without exclusion -> fails loudly
+        with pytest.raises(AssertionError, match="live PDF object"):
+            _exec_builder_code(ex_builder.code, page=fresh_same_pdf.pages[0])
+        # Same document, different page index -> fails loudly
+        with pytest.raises(AssertionError, match="page index 0"):
+            _exec_builder_code(ex_builder.code, page=page1)
 
-        # Explicit target_name on a Region asserts both page index and bbox
+        # 2. Region on an excluded page checks document, live PDF, page index, and bbox.
         reg = page0.region(left=65, top=65, right=545, bottom=400)
-        wrong_reg = page0.region(left=10, top=10, right=300, bottom=300)
-        named = reg.table_builder(resolution=72, target_name="my_area")
-        assert "assert my_area.page.index == 0" in named.code
-        _assert_code_roundtrip(named, my_area=reg)
-        with pytest.raises(AssertionError, match="Expected my_area"):
-            _exec_builder_code(named.code, my_area=wrong_reg)
+        wrong_bbox_reg = page0.region(left=10, top=10, right=300, bottom=300)
+        wrong_doc_reg = other_page0.region(left=65, top=65, right=545, bottom=400)
+        reg_builder = reg.table_builder(resolution=72)
+        _assert_code_roundtrip(reg_builder, region=reg)
+        with pytest.raises(AssertionError, match="Expected region"):
+            _exec_builder_code(reg_builder.code, region=wrong_bbox_reg)
+        with pytest.raises(AssertionError, match="Expected region"):
+            _exec_builder_code(reg_builder.code, region=wrong_doc_reg)
+
+        # 3. Pathless in-memory BytesIO PDF: comments the missing file path and
+        #    rejects another BytesIO PDF with the same page index.
+        mem_builder = mem_pdf_a.pages[0].table_builder(resolution=72)
+        assert "no file path on disk" in mem_builder.code
+        _assert_code_roundtrip(mem_builder, page=mem_pdf_a.pages[0])
+        with pytest.raises(AssertionError, match="live PDF object"):
+            _exec_builder_code(mem_builder.code, page=mem_pdf_b.pages[0])
     finally:
         pdf.close()
+        other_pdf.close()
+        fresh_same_pdf.close()
+        mem_pdf_a.close()
+        mem_pdf_b.close()
 
 
 def test_batched_frontend_set_lines_runs_single_recompute():

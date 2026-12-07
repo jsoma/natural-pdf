@@ -11,9 +11,7 @@ from __future__ import annotations
 
 import base64
 import html
-import keyword
 import logging
-import re
 from io import BytesIO
 from pathlib import Path
 from statistics import median
@@ -50,23 +48,6 @@ def _load_asset_text(path: Path) -> str:
     if not path.exists():
         raise FileNotFoundError(f"Missing TableBuilder frontend asset: {path}")
     return path.read_text(encoding="utf-8")
-
-
-_TARGET_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$")
-
-
-def _validate_target_name(name: Optional[str], default: str) -> str:
-    if name is None:
-        return default
-    cleaned = str(name).strip()
-    if not cleaned:
-        return default
-    parts = cleaned.split(".")
-    if not _TARGET_NAME_RE.match(cleaned) or any(keyword.iskeyword(part) for part in parts):
-        raise ValueError(
-            f"Invalid target_name {name!r}: expected a Python identifier or dotted attribute name."
-        )
-    return cleaned
 
 
 def _round1(value: float) -> float:
@@ -593,12 +574,19 @@ def _propose_from_auto_text_grid(
         return verticals, []
 
     horizontals: List[float] = [max(btop, min(float(w.top) for w in lines[0]) - 2.0)]
-    for prev_line, next_line in zip(lines, lines[1:]):
+    line_centers = [median((float(w.top) + float(w.bottom)) / 2.0 for w in line) for line in lines]
+    for prev_line, next_line, prev_c, next_c in zip(
+        lines, lines[1:], line_centers, line_centers[1:]
+    ):
         prev_bottom = max(float(w.bottom) for w in prev_line)
         next_top = min(float(w.top) for w in next_line)
-        horizontals.append((prev_bottom + next_top) / 2.0)
+        if next_top >= prev_bottom - 1.0:
+            horizontals.append((prev_bottom + next_top) / 2.0)
+        else:
+            # Skewed/OCR lines with overlapping bounding boxes: use monotonic line centers.
+            horizontals.append((prev_c + next_c) / 2.0)
     horizontals.append(min(bbottom, max(float(w.bottom) for w in lines[-1]) + 2.0))
-    horizontals = _normalize_coords(horizontals, btop, bbottom, min_spacing=3.0)
+    horizontals = _normalize_coords(horizontals, btop, bbottom, min_spacing=1.5)
     return verticals, horizontals
 
 
@@ -803,28 +791,31 @@ def _format_coord_list(coords: Sequence[float]) -> str:
 def _target_binding_preamble(
     target: Union["Page", "Region"],
     target_name: str,
-    *,
-    explicit_target_name: bool,
 ) -> List[str]:
     """Build target setup lines so generated code never silently reads the wrong target.
 
-    When the target comes from a file-backed PDF with no in-memory exclusions,
-    OCR/alt-text edits, or custom ``target_name`` override, emits standalone
-    ``PDF(...).pages[idx]`` (and ``page.region(...)`` for regions). Otherwise
-    emits an explicit runtime assertion verifying the bound variable's page index
-    (and bbox for regions) so wrong-page execution fails loudly instead of
-    silently extracting the wrong page.
+    For file-backed PDFs with no in-memory exclusions, OCR, or alt-text edits,
+    emits standalone ``PDF(...).pages[idx]`` (and ``page.region(...)`` for
+    regions). When the target relies on in-memory state or has no disk path,
+    emits a comment plus a runtime assertion verifying the document, page
+    index, and (for regions) bbox so wrong-target execution fails loudly.
     """
     is_reg = _is_region(target)
     page = target.page if is_reg else target
     page_index = int(getattr(page, "index", 0))
     pdf_obj = getattr(page, "pdf", None)
 
-    can_reconstruct = not explicit_target_name and pdf_obj is not None
+    can_reconstruct = pdf_obj is not None
     pdf_path_str: Optional[str] = None
-    if can_reconstruct:
+    canonical_pdf_path: Optional[str] = None
+    if pdf_obj is not None:
         raw_source = getattr(pdf_obj, "source_path", None)
         abs_path = getattr(pdf_obj, "path", None)
+        if isinstance(abs_path, (str, Path)) and Path(str(abs_path)).is_file():
+            canonical_pdf_path = str(abs_path)
+        elif isinstance(raw_source, (str, Path)) and Path(str(raw_source)).is_file():
+            canonical_pdf_path = str(raw_source)
+
         if isinstance(raw_source, (str, Path)) and Path(str(raw_source)).is_file():
             pdf_path_str = str(raw_source)
         elif isinstance(abs_path, (str, Path)) and Path(str(abs_path)).is_file():
@@ -832,7 +823,8 @@ def _target_binding_preamble(
         else:
             can_reconstruct = False
 
-    if can_reconstruct:
+    has_live_mutations = False
+    if pdf_obj is not None:
         has_exclusions = bool(getattr(page, "_exclusions", None)) or bool(
             getattr(pdf_obj, "_exclusions", None)
         )
@@ -845,7 +837,8 @@ def _target_binding_preamble(
         except Exception:
             has_alt_regions = False
         has_ocr = bool(getattr(page, "_ocr_applied", False))
-        if has_exclusions or has_text_tol or has_alt_regions or has_ocr:
+        has_live_mutations = has_exclusions or has_text_tol or has_alt_regions or has_ocr
+        if has_live_mutations:
             can_reconstruct = False
 
     if can_reconstruct and pdf_path_str is not None:
@@ -867,6 +860,33 @@ def _target_binding_preamble(
             )
         return lines
 
+    page_expr = f"{target_name}.page" if is_reg else target_name
+    comment_lines: List[str] = []
+    checks: List[str] = []
+    expected_parts: List[str] = []
+    if pdf_obj is not None:
+        if canonical_pdf_path is None:
+            comment_lines.append(
+                f"# Source PDF has no file path on disk; run with the live `{target_name}` object in scope."
+            )
+        elif has_live_mutations:
+            comment_lines.append(
+                f"# Target has in-memory edits (exclusions/OCR/options); run with the live `{target_name}` object in scope."
+            )
+
+        if canonical_pdf_path is not None:
+            checks.append(
+                f"str(getattr({page_expr}.pdf, 'path', None) or '') == {canonical_pdf_path!r}"
+            )
+            expected_parts.append(f"document {canonical_pdf_path!r}")
+        if has_live_mutations or canonical_pdf_path is None:
+            pdf_id = id(pdf_obj)
+            checks.append(f"id({page_expr}.pdf) == {pdf_id}")
+            expected_parts.append(f"live PDF object (id={pdf_id})")
+
+    checks.append(f"{page_expr}.index == {page_index}")
+    expected_parts.append(f"page index {page_index}")
+
     if is_reg:
         bbox = (
             _round1(target.x0),
@@ -874,18 +894,16 @@ def _target_binding_preamble(
             _round1(target.x1),
             _round1(target.bottom),
         )
-        return [
-            f"assert {target_name}.page.index == {page_index} "
-            f"and tuple(round(v, 1) for v in {target_name}.bbox) == {bbox!r}, (",
-            f'    f"Expected {target_name} on page index {page_index} with bbox {bbox!r}, "',
-            f'    f"got page index {{{target_name}.page.index}} bbox '
-            f'{{tuple(round(v, 1) for v in {target_name}.bbox)}}"'
-            ")",
-        ]
+        checks.append(f"tuple(round(v, 1) for v in {target_name}.bbox) == {bbox!r}")
+        expected_parts.append(f"bbox {bbox!r}")
 
+    expected_desc = ", ".join(expected_parts)
     return [
-        f"assert {target_name}.index == {page_index}, "
-        f'f"Expected {target_name} index {page_index}, got {{{target_name}.index}}"'
+        *comment_lines,
+        f"assert {' and '.join(checks)}, (",
+        f'    f"Expected {target_name} bound to {expected_desc}, "',
+        f"    f\"got document {{getattr({page_expr}.pdf, 'path', None)!r}} page index {{{page_expr}.index}}\"",
+        ")",
     ]
 
 
@@ -1003,14 +1021,11 @@ class TableBuilder(_WIDGET_BASE):
         resolution: int = 150,
         verticals: Optional[Iterable[float]] = None,
         horizontals: Optional[Iterable[float]] = None,
-        target_name: Optional[str] = None,
         header_mode: str = "first",
     ) -> None:
         self._target = target
         self._resolution = int(resolution)
-        default_name = "region" if _is_region(target) else "page"
-        self._explicit_target_name = target_name is not None and bool(str(target_name).strip())
-        self._target_name = _validate_target_name(target_name, default_name)
+        self._target_name = "region" if _is_region(target) else "page"
         self._syncing = True
         self._last_table = TableResult([])
 
@@ -1211,11 +1226,7 @@ class TableBuilder(_WIDGET_BASE):
                     self.verticals,
                     self.horizontals,
                     self.header_mode,
-                    preamble=_target_binding_preamble(
-                        self._target,
-                        self._target_name,
-                        explicit_target_name=self._explicit_target_name,
-                    ),
+                    preamble=_target_binding_preamble(self._target, self._target_name),
                 )
             return
         self._recompute()
@@ -1277,11 +1288,7 @@ class TableBuilder(_WIDGET_BASE):
                 self.verticals,
                 self.horizontals,
                 self.header_mode,
-                preamble=_target_binding_preamble(
-                    self._target,
-                    self._target_name,
-                    explicit_target_name=self._explicit_target_name,
-                ),
+                preamble=_target_binding_preamble(self._target, self._target_name),
             )
 
         n_rows = len(rows)
