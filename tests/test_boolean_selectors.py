@@ -3,6 +3,7 @@
 import pytest
 
 from natural_pdf import PDF
+from natural_pdf.exceptions import SelectorMatchError
 
 # The decoration flag behind the `highlight` selector attribute; `.highlight` is a drawing method.
 FLAG = {"highlight": "is_highlighted"}
@@ -34,3 +35,11 @@ def test_false_and_not_equal_true_match_the_rest(page, attr):
 
 def test_underlined_words_found_by_selector(page):
     assert "underlined" in " ".join(w.text for w in page.find_all("text[underline=true]")).lower()
+
+
+@pytest.mark.parametrize(
+    "selector", ["text[underline=tru]", "text[bold=ture]", "text[strike!=flase]"]
+)
+def test_misspelled_boolean_is_an_error(page, selector):
+    with pytest.raises(SelectorMatchError, match="not a boolean"):
+        page.find_all(selector)

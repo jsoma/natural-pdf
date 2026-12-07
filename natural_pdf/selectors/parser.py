@@ -38,6 +38,7 @@ from collections import Counter
 from collections.abc import Iterable
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union, cast
 
+from natural_pdf.exceptions import SelectorMatchError
 from natural_pdf.selectors.registry import (
     ClauseEvalContext,
     get_attribute_handler,
@@ -918,9 +919,20 @@ def _resolve_aggregate_value(
 # Each builder takes (name, value) and returns (compare_func, op_desc, value).
 
 
+_SELECTOR_TRUE = ("true", "1", "yes")
+_SELECTOR_FALSE = ("false", "0", "no")
+
+
 def _selector_bool(text: str) -> bool:
-    """`true`, `1` and `yes` (any case) mean True in a selector; anything else means False."""
-    return text.strip().lower() in ("true", "1", "yes")
+    """Read a selector value as a boolean; a typo such as `tru` is an error, not False."""
+    word = text.strip().lower()
+    if word in _SELECTOR_TRUE:
+        return True
+    if word in _SELECTOR_FALSE:
+        return False
+    raise SelectorMatchError(
+        f"Selector value {text!r} is not a boolean; use true or false (or 1/0, yes/no)."
+    )
 
 
 def _op_equal(name: str, value: Any) -> Tuple[Callable[[Any, Any], bool], str, Any]:
@@ -951,16 +963,7 @@ def _op_equal(name: str, value: Any) -> Tuple[Callable[[Any, Any], bool], str, A
                     "yes",
                 )
             )
-            sel_bool = (
-                sel_val
-                if isinstance(sel_val, bool)
-                else str(sel_val).lower()
-                in (
-                    "true",
-                    "1",
-                    "yes",
-                )
-            )
+            sel_bool = sel_val if isinstance(sel_val, bool) else _selector_bool(str(sel_val))
             return el_bool == sel_bool
 
         return compare_bool, f"= {value!r}", value
