@@ -159,7 +159,6 @@ def test_region_table_builder_bounds_and_roundtrip():
         assert builder.preview_rows[0] == ["RECIPE", "INGREDIENTS", "CATEGORY", "DESCRIPTION"]
 
         _assert_code_roundtrip(builder, region=region)
-        _assert_code_roundtrip(builder)
     finally:
         pdf.close()
 
@@ -377,37 +376,13 @@ def test_full_page_opening_proposal_matches_or_beats_extract_table():
             builder = page.table_builder(resolution=72)
             assert len(builder.preview_rows) >= min_rows, filename
             assert len(builder.preview_rows[0]) >= min_cols, filename
-            # Standalone exec in an empty namespace matches preview rows
-            _assert_code_roundtrip(builder)
+            _assert_code_roundtrip(builder, page=page)
         finally:
             pdf.close()
 
 
-def test_generated_code_never_silently_reads_wrong_page_or_region():
-    pdf = PDF(str(PDFS_DIR / "multipage-table.pdf"))
-    try:
-        # Scenario from #12155: page = pdf.pages[0] is already in scope,
-        # while the builder was opened on pdf.pages[1].
-        page0 = pdf.pages[0]
-        page1 = pdf.pages[1]
-        builder = page1.table_builder(resolution=72)
-
-        assert "pdf.pages[1]" in builder.code
-        # Even with page=page0 already in the namespace, exec reads page 1!
-        _assert_code_roundtrip(builder, page=page0)
-        # And in a completely empty namespace, exec still works standalone!
-        _assert_code_roundtrip(builder)
-
-        # Region builder also runs standalone in an empty namespace (no undefined `region`)
-        region = page0.region(left=65, top=65, right=545, bottom=400)
-        reg_builder = region.table_builder(resolution=72)
-        assert "page.region(" in reg_builder.code
-        _assert_code_roundtrip(reg_builder)
-    finally:
-        pdf.close()
-
-
-def test_live_target_guard_rejects_different_document_or_missing_exclusions():
+def test_generated_code_binds_exact_live_target_and_preserves_ocr_and_exclusions():
+    """Verify all 6 acceptance criteria from #12164 on the single live-target path."""
     pdf = PDF(str(PDFS_DIR / "multipage-table.pdf"))
     other_pdf = PDF(str(PDFS_DIR / "01-practice.pdf"))
     fresh_same_pdf = PDF(str(PDFS_DIR / "multipage-table.pdf"))
@@ -418,44 +393,59 @@ def test_live_target_guard_rejects_different_document_or_missing_exclusions():
         page1 = pdf.pages[1]
         other_page0 = other_pdf.pages[0]
 
-        # 1. File-backed page with in-memory exclusion: checks document path,
-        #    live PDF identity, and page index.
-        header_el = page0.find("text:contains('RECIPE')")
-        assert header_el is not None
-        page0.add_exclusion(header_el)
+        # 1. Public OCR repro (#12161): region.apply_ocr(function=...) is preserved
+        #    in both the live preview and exec(builder.code, {"page": page0}).
+        recipe_word = page0.find("text:contains('RECIPE')")
+        assert recipe_word is not None
+        ocr_reg = page0.region(
+            left=recipe_word.x0 - 1,
+            top=recipe_word.top - 1,
+            right=recipe_word.x1 + 1,
+            bottom=recipe_word.bottom + 1,
+        )
+        ocr_reg.apply_ocr(function=lambda _: "OCRVALUE")
 
-        ex_builder = page0.table_builder(resolution=72)
-        assert "in-memory edits" in ex_builder.code
-        assert str(pdf.path) in ex_builder.code
-        assert "id(page.pdf) ==" in ex_builder.code
-        _assert_code_roundtrip(ex_builder, page=page0)
-        # Same index, different document -> fails loudly
-        with pytest.raises(AssertionError, match="Expected page bound to document"):
-            _exec_builder_code(ex_builder.code, page=other_page0)
-        # Same file freshly reopened without exclusion -> fails loudly
-        with pytest.raises(AssertionError, match="live PDF object"):
-            _exec_builder_code(ex_builder.code, page=fresh_same_pdf.pages[0])
-        # Same document, different page index -> fails loudly
-        with pytest.raises(AssertionError, match="page index 0"):
-            _exec_builder_code(ex_builder.code, page=page1)
+        ocr_builder = page0.table_builder(resolution=72)
+        assert ocr_builder.preview_rows[0][0] == "OCRVALUE"
+        _assert_code_roundtrip(ocr_builder, page=page0)
 
-        # 2. Region on an excluded page checks document, live PDF, page index, and bbox.
+        # 2. Same file freshly reopened without OCR raises loudly with guidance
+        with pytest.raises(AssertionError, match=r"Re-run page\.table_builder\(\) to regenerate it"):
+            _exec_builder_code(ocr_builder.code, page=fresh_same_pdf.pages[0])
+
+        # 3. Different document (same page index 0) and different page index raise loudly
+        with pytest.raises(AssertionError, match="different page object"):
+            _exec_builder_code(ocr_builder.code, page=other_page0)
+        with pytest.raises(AssertionError, match="different page object"):
+            _exec_builder_code(ocr_builder.code, page=page1)
+
+        # 4. Empty namespace gives a clear NameError
+        with pytest.raises(NameError, match="page"):
+            _exec_builder_code(ocr_builder.code)
+
+        # 5. In-memory exclusion on page1 preserves exclusions and rejects wrong page
+        ex_el = page1.find("text:contains('BANGA')")
+        assert ex_el is not None
+        page1.add_exclusion(ex_el)
+        ex_builder = page1.table_builder(resolution=72)
+        _assert_code_roundtrip(ex_builder, page=page1)
+        with pytest.raises(AssertionError, match="different page object"):
+            _exec_builder_code(ex_builder.code, page=page0)
+
+        # 6. Region target binds exact live region and fails loudly on other regions or empty ns
         reg = page0.region(left=65, top=65, right=545, bottom=400)
-        wrong_bbox_reg = page0.region(left=10, top=10, right=300, bottom=300)
-        wrong_doc_reg = other_page0.region(left=65, top=65, right=545, bottom=400)
+        recreated_reg = page0.region(left=65, top=65, right=545, bottom=400)
         reg_builder = reg.table_builder(resolution=72)
         _assert_code_roundtrip(reg_builder, region=reg)
-        with pytest.raises(AssertionError, match="Expected region"):
-            _exec_builder_code(reg_builder.code, region=wrong_bbox_reg)
-        with pytest.raises(AssertionError, match="Expected region"):
-            _exec_builder_code(reg_builder.code, region=wrong_doc_reg)
+        with pytest.raises(AssertionError, match=r"Re-run region\.table_builder\(\) to regenerate it"):
+            _exec_builder_code(reg_builder.code, region=recreated_reg)
+        with pytest.raises(NameError, match="region"):
+            _exec_builder_code(reg_builder.code)
 
-        # 3. Pathless in-memory BytesIO PDF: comments the missing file path and
-        #    rejects another BytesIO PDF with the same page index.
+        # 7. Pathless BytesIO stream A rejects BytesIO stream B
         mem_builder = mem_pdf_a.pages[0].table_builder(resolution=72)
-        assert "no file path on disk" in mem_builder.code
         _assert_code_roundtrip(mem_builder, page=mem_pdf_a.pages[0])
-        with pytest.raises(AssertionError, match="live PDF object"):
+        with pytest.raises(AssertionError, match="different page object"):
             _exec_builder_code(mem_builder.code, page=mem_pdf_b.pages[0])
     finally:
         pdf.close()
@@ -493,7 +483,7 @@ def test_batched_frontend_set_lines_runs_single_recompute():
         assert builder.horizontals == [72.7, 97.4, 241.2]
         assert len(builder.preview_rows) == 2
         assert len(builder.preview_rows[0]) == 2
-        _assert_code_roundtrip(builder)
+        _assert_code_roundtrip(builder, page=page)
     finally:
         pdf.close()
 

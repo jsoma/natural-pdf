@@ -792,117 +792,18 @@ def _target_binding_preamble(
     target: Union["Page", "Region"],
     target_name: str,
 ) -> List[str]:
-    """Build target setup lines so generated code never silently reads the wrong target.
+    """Bind generated code to the exact live page or region object.
 
-    For file-backed PDFs with no in-memory exclusions, OCR, or alt-text edits,
-    emits standalone ``PDF(...).pages[idx]`` (and ``page.region(...)`` for
-    regions). When the target relies on in-memory state or has no disk path,
-    emits a comment plus a runtime assertion verifying the document, page
-    index, and (for regions) bbox so wrong-target execution fails loudly.
+    Always extracts from the live target so in-memory edits (OCR, exclusions,
+    custom options, or stream-backed PDFs) are preserved, and fails loudly with
+    an actionable message if the variable points to a different or re-created
+    object.
     """
-    is_reg = _is_region(target)
-    page = target.page if is_reg else target
-    page_index = int(getattr(page, "index", 0))
-    pdf_obj = getattr(page, "pdf", None)
-
-    can_reconstruct = pdf_obj is not None
-    pdf_path_str: Optional[str] = None
-    canonical_pdf_path: Optional[str] = None
-    if pdf_obj is not None:
-        raw_source = getattr(pdf_obj, "source_path", None)
-        abs_path = getattr(pdf_obj, "path", None)
-        if isinstance(abs_path, (str, Path)) and Path(str(abs_path)).is_file():
-            canonical_pdf_path = str(abs_path)
-        elif isinstance(raw_source, (str, Path)) and Path(str(raw_source)).is_file():
-            canonical_pdf_path = str(raw_source)
-
-        if isinstance(raw_source, (str, Path)) and Path(str(raw_source)).is_file():
-            pdf_path_str = str(raw_source)
-        elif isinstance(abs_path, (str, Path)) and Path(str(abs_path)).is_file():
-            pdf_path_str = str(abs_path)
-        else:
-            can_reconstruct = False
-
-    has_live_mutations = False
-    if pdf_obj is not None:
-        has_exclusions = bool(getattr(page, "_exclusions", None)) or bool(
-            getattr(pdf_obj, "_exclusions", None)
-        )
-        has_text_tol = getattr(pdf_obj, "text_tolerance", None) is not None
-        has_alt_regions = False
-        try:
-            has_alt_regions = any(
-                getattr(r, "alt_text", None) is not None for r in page.iter_regions()
-            )
-        except Exception:
-            has_alt_regions = False
-        has_ocr = bool(getattr(page, "_ocr_applied", False))
-        has_live_mutations = has_exclusions or has_text_tol or has_alt_regions or has_ocr
-        if has_live_mutations:
-            can_reconstruct = False
-
-    if can_reconstruct and pdf_path_str is not None:
-        lines = [
-            "from natural_pdf import PDF",
-            "",
-            f"pdf = PDF({pdf_path_str!r})",
-            f"page = pdf.pages[{page_index}]",
-        ]
-        if is_reg:
-            x0, top, x1, bottom = (
-                _round1(target.x0),
-                _round1(target.top),
-                _round1(target.x1),
-                _round1(target.bottom),
-            )
-            lines.append(
-                f"region = page.region(left={x0}, top={top}, right={x1}, bottom={bottom})"
-            )
-        return lines
-
-    page_expr = f"{target_name}.page" if is_reg else target_name
-    comment_lines: List[str] = []
-    checks: List[str] = []
-    expected_parts: List[str] = []
-    if pdf_obj is not None:
-        if canonical_pdf_path is None:
-            comment_lines.append(
-                f"# Source PDF has no file path on disk; run with the live `{target_name}` object in scope."
-            )
-        elif has_live_mutations:
-            comment_lines.append(
-                f"# Target has in-memory edits (exclusions/OCR/options); run with the live `{target_name}` object in scope."
-            )
-
-        if canonical_pdf_path is not None:
-            checks.append(
-                f"str(getattr({page_expr}.pdf, 'path', None) or '') == {canonical_pdf_path!r}"
-            )
-            expected_parts.append(f"document {canonical_pdf_path!r}")
-        if has_live_mutations or canonical_pdf_path is None:
-            pdf_id = id(pdf_obj)
-            checks.append(f"id({page_expr}.pdf) == {pdf_id}")
-            expected_parts.append(f"live PDF object (id={pdf_id})")
-
-    checks.append(f"{page_expr}.index == {page_index}")
-    expected_parts.append(f"page index {page_index}")
-
-    if is_reg:
-        bbox = (
-            _round1(target.x0),
-            _round1(target.top),
-            _round1(target.x1),
-            _round1(target.bottom),
-        )
-        checks.append(f"tuple(round(v, 1) for v in {target_name}.bbox) == {bbox!r}")
-        expected_parts.append(f"bbox {bbox!r}")
-
-    expected_desc = ", ".join(expected_parts)
     return [
-        *comment_lines,
-        f"assert {' and '.join(checks)}, (",
-        f'    f"Expected {target_name} bound to {expected_desc}, "',
-        f"    f\"got document {{getattr({page_expr}.pdf, 'path', None)!r}} page index {{{page_expr}.index}}\"",
+        f"assert id({target_name}) == {id(target)}, (",
+        f'    "This code was generated for a different {target_name} object "',
+        f'    "(kernel restarted or {target_name} re-created). "',
+        f'    "Re-run {target_name}.table_builder() to regenerate it."',
         ")",
     ]
 
