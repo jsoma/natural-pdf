@@ -378,6 +378,8 @@ def test_missing_thumbnail_allowed_only_with_flag(corpus):
         authored, executed, site, fragments_dir=frags, allow_missing_thumbnails=True
     )
     assert errors == []
+    placeholder = site / "public" / "assets" / "slow-page-thumb.png"
+    assert placeholder.read_bytes() == docs_stage.PLACEHOLDER_PNG
 
 
 def test_flag_still_errors_on_other_missing_images(corpus):

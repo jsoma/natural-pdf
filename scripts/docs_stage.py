@@ -374,6 +374,13 @@ def rewrite_md_target(target: str, page_rel: str, ctx: StageContext) -> str | No
     return new
 
 
+# A 1x1 transparent PNG, staged in place of thumbnails the fast docs tier never generates.
+PLACEHOLDER_PNG = bytes.fromhex(
+    "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d494441"
+    "5478da63606060600000000500017aa857500000000049454e44ae426082"
+)
+
+
 def rewrite_image_src(src: str, page_rel: str, ctx: StageContext) -> str | None:
     """Copy a relative image into public/ and return its base-prefixed URL."""
     t = src.strip()
@@ -393,7 +400,13 @@ def rewrite_image_src(src: str, page_rel: str, ctx: StageContext) -> str | None:
                 ctx.copied_public.add(resolved)
             return f"{BASE_URL}/{resolved}"
     if ctx.allow_missing_thumbnails and resolved.endswith("-thumb.png"):
-        return None
+        # Stage a placeholder so the card's link still resolves in the built site.
+        dest = ctx.public_dir / resolved
+        if resolved not in ctx.copied_public:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(PLACEHOLDER_PNG)
+            ctx.copied_public.add(resolved)
+        return f"{BASE_URL}/{resolved}"
     ctx.error(f"{page_rel}: referenced image not found: {src}")
     return None
 
