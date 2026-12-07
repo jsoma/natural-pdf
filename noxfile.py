@@ -38,6 +38,7 @@ OPTIONAL_PACKAGES = [
     "img2pdf",
     "jupytext",
     "nbformat",
+    "pandas<3",  # pandas 3 needs numpy>=2.0.2, which the paddle pin below rules out
     "numpy<2.0",  # Must be last — PaddlePaddle incompatible with numpy 2.x
 ]
 

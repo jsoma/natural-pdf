@@ -1,5 +1,6 @@
-import pikepdf
 import pytest
+
+pikepdf = pytest.importorskip("pikepdf")
 
 from natural_pdf import PDF
 from natural_pdf.guides import Guides
