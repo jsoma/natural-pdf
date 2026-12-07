@@ -2971,6 +2971,43 @@ class Region(
         # Instantiate the widget directly using the prepared data
         return InteractiveViewerWidget(pdf_data=viewer_data)
 
+    def table_builder(
+        self,
+        *,
+        resolution: int = 150,
+        verticals: Optional[Iterable[float]] = None,
+        horizontals: Optional[Iterable[float]] = None,
+        target_name: str = "region",
+        header_mode: str = "first",
+    ) -> Any:
+        """Open an interactive Jupyter widget for placing table lines inside this region.
+
+        Args:
+            resolution: Rendering resolution in DPI for the cropped region image
+                (default 150).
+            verticals: Optional initial vertical line coordinates (PDF points).
+                When omitted, an automatic first attempt is proposed.
+            horizontals: Optional initial horizontal line coordinates (PDF points).
+                When omitted, an automatic first attempt is proposed.
+            target_name: Variable name used in the generated Python code
+                (default ``"region"``).
+            header_mode: Preview/DataFrame header handling (``"first"`` or ``"none"``).
+
+        Returns:
+            A ``TableBuilder`` widget with ``.guides``, ``.extract_table()``,
+            ``.to_df()``, and ``.code``.
+        """
+        from natural_pdf.widgets.table_builder import TableBuilder
+
+        return TableBuilder(
+            self,
+            resolution=resolution,
+            verticals=verticals,
+            horizontals=horizontals,
+            target_name=target_name,
+            header_mode=header_mode,
+        )
+
     def within(self):
         """Context manager that constrains directional operations to this region.
 

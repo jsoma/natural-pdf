@@ -1,0 +1,880 @@
+"""Interactive Jupyter table builder widget for Natural PDF (Milestone 1).
+
+Provides ``TableBuilder``, returned by ``page.table_builder()`` and
+``region.table_builder()``. Uses ``anywidget`` for two-way Jupyter sync when
+available, and falls back to ``traitlets.HasTraits`` in headless/non-widget
+Python environments so the controller API and code generation remain testable
+everywhere.
+"""
+
+from __future__ import annotations
+
+import base64
+import html
+import logging
+from io import BytesIO
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
+
+import traitlets
+
+from natural_pdf.guides import Guides
+from natural_pdf.tables.result import TableResult
+from natural_pdf.utils.visualization import render_plain_page
+
+if TYPE_CHECKING:
+    from natural_pdf.core.page import Page
+    from natural_pdf.elements.region import Region
+
+logger = logging.getLogger(__name__)
+
+_ASSETS_DIR = Path(__file__).resolve().parent
+_ESM_PATH = _ASSETS_DIR / "_table_builder.js"
+_CSS_PATH = _ASSETS_DIR / "_table_builder.css"
+
+try:
+    import anywidget as _anywidget
+
+    _WIDGET_BASE: Any = _anywidget.AnyWidget
+    _HAS_ANYWIDGET = True
+except ImportError:
+    _WIDGET_BASE = traitlets.HasTraits
+    _HAS_ANYWIDGET = False
+
+
+def _load_asset_text(path: Path) -> str:
+    if path.exists():
+        return path.read_text(encoding="utf-8")
+    return ""
+
+
+def _round1(value: float) -> float:
+    return round(float(value), 1)
+
+
+def _normalize_coords(
+    values: Iterable[float],
+    lo: float,
+    hi: float,
+    *,
+    min_spacing: float = 0.5,
+) -> List[float]:
+    """Clamp, round to 0.1pt, sort ascending, and drop near-duplicates."""
+    cleaned = sorted(_round1(max(lo, min(hi, float(v)))) for v in values)
+    result: List[float] = []
+    for coord in cleaned:
+        if not result or abs(coord - result[-1]) >= min_spacing:
+            result.append(coord)
+    return result
+
+
+def _target_bounds(target: Union["Page", "Region"]) -> Dict[str, float]:
+    if hasattr(target, "page") and getattr(target, "page", None) is not target:
+        return {
+            "x0": _round1(float(target.x0)),
+            "top": _round1(float(target.top)),
+            "x1": _round1(float(target.x1)),
+            "bottom": _round1(float(target.bottom)),
+        }
+    return {
+        "x0": 0.0,
+        "top": 0.0,
+        "x1": _round1(float(target.width)),
+        "bottom": _round1(float(target.height)),
+    }
+
+
+def _is_region(target: Any) -> bool:
+    return hasattr(target, "page") and getattr(target, "page", None) is not target
+
+
+def _render_target_image_uri(target: Union["Page", "Region"], resolution: int = 150) -> str:
+    if _is_region(target):
+        img = target.render(crop=True, resolution=resolution)
+    else:
+        img = render_plain_page(target, resolution=resolution)
+    if img is None:
+        raise RuntimeError("Could not render image for table builder target.")
+    buf = BytesIO()
+    img.save(buf, format="PNG")
+    encoded = base64.b64encode(buf.getvalue()).decode("ascii")
+    return f"data:image/png;base64,{encoded}"
+
+
+def _extract_target_words(
+    target: Union["Page", "Region"],
+    bounds: Dict[str, float],
+) -> List[Dict[str, Any]]:
+    """Extract word/text boxes inside target bounds in PDF page coordinates."""
+    elements = list(target.find_all("text", apply_exclusions=True))
+    x0, top, x1, bottom = bounds["x0"], bounds["top"], bounds["x1"], bounds["bottom"]
+    words: List[Dict[str, Any]] = []
+    for el in elements:
+        text = getattr(el, "text", "") or ""
+        if not text.strip():
+            continue
+        wx0 = float(el.x0)
+        wtop = float(el.top)
+        wx1 = float(el.x1)
+        wbottom = float(el.bottom)
+        cx = (wx0 + wx1) / 2.0
+        cy = (wtop + wbottom) / 2.0
+        if cx < x0 or cx > x1 or cy < top or cy > bottom:
+            continue
+        words.append(
+            {
+                "text": text,
+                "x0": _round1(wx0),
+                "top": _round1(wtop),
+                "x1": _round1(wx1),
+                "bottom": _round1(wbottom),
+            }
+        )
+    words.sort(key=lambda w: (w["top"], w["x0"]))
+    return words
+
+
+def _group_text_lines(words: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Group words into visual horizontal text lines based on Y overlap."""
+    if not words:
+        return []
+    ordered = sorted(words, key=lambda w: ((w["top"] + w["bottom"]) / 2.0, w["x0"]))
+    lines: List[Dict[str, Any]] = []
+    for w in ordered:
+        wh = max(1.0, w["bottom"] - w["top"])
+        placed = False
+        for line in lines:
+            lh = max(1.0, line["bottom"] - line["top"])
+            overlap = min(line["bottom"], w["bottom"]) - max(line["top"], w["top"])
+            if overlap >= 0.4 * min(wh, lh):
+                line["words"].append(w)
+                line["top"] = min(line["top"], w["top"])
+                line["bottom"] = max(line["bottom"], w["bottom"])
+                placed = True
+                break
+        if not placed:
+            lines.append({"top": w["top"], "bottom": w["bottom"], "words": [w]})
+    for line in lines:
+        line["words"].sort(key=lambda w: w["x0"])
+    lines.sort(key=lambda line: line["top"])
+    return lines
+
+
+def _merge_intervals(intervals: Sequence[Tuple[float, float]]) -> List[Tuple[float, float]]:
+    """Merge overlapping 1D intervals and return sorted disjoint intervals."""
+    if not intervals:
+        return []
+    ordered = sorted((min(a, b), max(a, b)) for a, b in intervals)
+    merged: List[List[float]] = [[ordered[0][0], ordered[0][1]]]
+    for a, b in ordered[1:]:
+        if a <= merged[-1][1] + 2.0:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    return [(a, b) for a, b in merged]
+
+
+def _cluster_segments_by_coverage(
+    segments: Sequence[Tuple[float, float, float]],
+    *,
+    tol: float,
+    min_coverage: float,
+) -> List[float]:
+    """Cluster collinear 1D segments ``(coord, start, end)`` and keep wide ones."""
+    if not segments:
+        return []
+    ordered = sorted(segments, key=lambda item: item[0])
+    groups: List[List[Tuple[float, float, float]]] = [[ordered[0]]]
+    for seg in ordered[1:]:
+        if seg[0] - groups[-1][-1][0] <= tol:
+            groups[-1].append(seg)
+        else:
+            groups.append([seg])
+
+    out: List[float] = []
+    for group in groups:
+        merged = _merge_intervals([(s, e) for _, s, e in group])
+        coverage = sum(e - s for s, e in merged)
+        if coverage >= min_coverage:
+            coords = [c for c, _, _ in group]
+            out.append(_round1(coords[len(coords) // 2]))
+    return out
+
+
+def _pick_header_safe_cut(
+    g0: float,
+    g1: float,
+    header_words: Sequence[Dict[str, Any]],
+) -> float:
+    """Choose a vertical cut inside ``(g0, g1)`` avoiding header words if possible."""
+    if not header_words:
+        return _round1((g0 + g1) / 2.0)
+
+    blocked = _merge_intervals(
+        [
+            (max(g0, w["x0"] - 0.5), min(g1, w["x1"] + 0.5))
+            for w in header_words
+            if w["x1"] > g0 and w["x0"] < g1
+        ]
+    )
+    if not blocked:
+        return _round1((g0 + g1) / 2.0)
+
+    free: List[Tuple[float, float]] = []
+    cursor = g0
+    for b0, b1 in blocked:
+        if b0 > cursor + 0.5:
+            free.append((cursor, b0))
+        cursor = max(cursor, b1)
+    if g1 > cursor + 0.5:
+        free.append((cursor, g1))
+
+    if free:
+        best = max(free, key=lambda iv: iv[1] - iv[0])
+        return _round1((best[0] + best[1]) / 2.0)
+    return _round1((g0 + g1) / 2.0)
+
+
+def _body_word_gutters(
+    words: Sequence[Dict[str, Any]],
+    *,
+    min_gap: float = 3.0,
+) -> Tuple[List[Tuple[float, float]], List[Dict[str, Any]]]:
+    """Find vertical whitespace gutters across body text words plus header words."""
+    if not words:
+        return [], []
+    lines = _group_text_lines(words)
+    if len(lines) >= 3:
+        header_words = list(lines[0]["words"])
+        body_lines = lines[1:]
+    else:
+        header_words = []
+        body_lines = lines
+
+    all_x0 = min(w["x0"] for w in words)
+    all_x1 = max(w["x1"] for w in words)
+    content_width = max(1.0, all_x1 - all_x0)
+
+    intervals: List[Tuple[float, float]] = []
+    for line in body_lines:
+        # Ignore full-width single-element banner/title lines.
+        if len(line["words"]) == 1:
+            only = line["words"][0]
+            if (only["x1"] - only["x0"]) > 0.65 * content_width:
+                continue
+        for w in line["words"]:
+            intervals.append((w["x0"] - 0.5, w["x1"] + 0.5))
+
+    if not intervals:
+        intervals = [(w["x0"] - 0.5, w["x1"] + 0.5) for w in words]
+
+    intervals.sort()
+    merged: List[List[float]] = [[intervals[0][0], intervals[0][1]]]
+    for a, b in intervals[1:]:
+        if a <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+
+    gutters: List[Tuple[float, float]] = []
+    for left_iv, right_iv in zip(merged, merged[1:]):
+        gap = right_iv[0] - left_iv[1]
+        if gap >= min_gap:
+            gutters.append((left_iv[1], right_iv[0]))
+    return gutters, header_words
+
+
+def _collect_vector_rulings(
+    target: Union["Page", "Region"],
+    bounds: Dict[str, float],
+    words: Sequence[Dict[str, Any]],
+) -> Tuple[List[float], List[float]]:
+    """Extract clustered horizontal and vertical vector rulings inside bounds."""
+    page = target.page if _is_region(target) else target
+    raw_page = getattr(page, "_page", None)
+    if raw_page is None:
+        return [], []
+
+    bx0, btop, bx1, bbottom = bounds["x0"], bounds["top"], bounds["x1"], bounds["bottom"]
+    if words:
+        span_w = max(w["x1"] for w in words) - min(w["x0"] for w in words)
+        span_h = max(w["bottom"] for w in words) - min(w["top"] for w in words)
+    else:
+        span_w = bx1 - bx0
+        span_h = bbottom - btop
+
+    min_h_cov = max(40.0, 0.55 * span_w)
+    min_v_cov = max(30.0, 0.40 * span_h)
+
+    h_segs: List[Tuple[float, float, float]] = []
+    v_segs: List[Tuple[float, float, float]] = []
+
+    def _clip_h(y: float, x0: float, x1: float) -> None:
+        if y < btop - 1.0 or y > bbottom + 1.0:
+            return
+        cx0 = max(bx0, min(x0, x1))
+        cx1 = min(bx1, max(x0, x1))
+        if (cx1 - cx0) >= 8.0:
+            h_segs.append((y, cx0, cx1))
+
+    def _clip_v(x: float, y0: float, y1: float) -> None:
+        if x < bx0 - 1.0 or x > bx1 + 1.0:
+            return
+        cy0 = max(btop, min(y0, y1))
+        cy1 = min(bbottom, max(y0, y1))
+        if (cy1 - cy0) >= 8.0:
+            v_segs.append((x, cy0, cy1))
+
+    for line in getattr(raw_page, "lines", None) or []:
+        lx0, lx1 = float(line["x0"]), float(line["x1"])
+        ly0, ly1 = float(line["top"]), float(line["bottom"])
+        if abs(ly1 - ly0) <= 2.5:
+            _clip_h((ly0 + ly1) / 2.0, lx0, lx1)
+        elif abs(lx1 - lx0) <= 2.5:
+            _clip_v((lx0 + lx1) / 2.0, ly0, ly1)
+
+    for rect in getattr(raw_page, "rects", None) or []:
+        rx0, rx1 = float(rect["x0"]), float(rect["x1"])
+        ry0, ry1 = float(rect["top"]), float(rect["bottom"])
+        rw = rx1 - rx0
+        rh = ry1 - ry0
+        if rw <= 2.5:
+            _clip_v((rx0 + rx1) / 2.0, ry0, ry1)
+        elif rh <= 2.5:
+            _clip_h((ry0 + ry1) / 2.0, rx0, rx1)
+        else:
+            # Box/cell rectangle: emit its four edges; coverage clustering drops
+            # small interior highlight boxes while preserving full row/col grids.
+            _clip_h(ry0, rx0, rx1)
+            _clip_h(ry1, rx0, rx1)
+            _clip_v(rx0, ry0, ry1)
+            _clip_v(rx1, ry0, ry1)
+
+    return (
+        _cluster_segments_by_coverage(v_segs, tol=3.0, min_coverage=min_v_cov),
+        _cluster_segments_by_coverage(h_segs, tol=3.0, min_coverage=min_h_cov),
+    )
+
+
+def _gutter_splits_words_in_span(
+    gx: float,
+    existing_verticals: Sequence[float],
+    words: Sequence[Dict[str, Any]],
+) -> bool:
+    """Return True if ``gx`` separates words on both sides within its enclosing ruling span."""
+    left_bound = max((v for v in existing_verticals if v < gx), default=float("-inf"))
+    right_bound = min((v for v in existing_verticals if v > gx), default=float("inf"))
+    has_left = False
+    has_right = False
+    for w in words:
+        cx = (w["x0"] + w["x1"]) / 2.0
+        if cx <= left_bound or cx >= right_bound:
+            continue
+        if w["x1"] <= gx + 0.5:
+            has_left = True
+        elif w["x0"] >= gx - 0.5:
+            has_right = True
+        if has_left and has_right:
+            return True
+    return False
+
+
+def _drop_empty_slivers(
+    coords: Sequence[float],
+    words: Sequence[Dict[str, Any]],
+    *,
+    axis: str,
+    max_sliver: float = 8.0,
+) -> List[float]:
+    """Collapse narrow empty double-border / cell-padding slivers (< max_sliver pt)."""
+    ordered = sorted(float(c) for c in coords)
+    if len(ordered) < 2 or not words:
+        return ordered
+    centers = [
+        (w["x0"] + w["x1"]) / 2.0 if axis == "v" else (w["top"] + w["bottom"]) / 2.0
+        for w in words
+    ]
+
+    def _has_word_between(a: float, b: float) -> bool:
+        return any(a <= c <= b for c in centers)
+
+    kept: List[float] = [ordered[0]]
+    for idx in range(1, len(ordered)):
+        prev = kept[-1]
+        curr = ordered[idx]
+        if (curr - prev) < max_sliver and not _has_word_between(prev, curr):
+            # Keep the outer edge if this is the rightmost/bottommost border,
+            # otherwise keep the earlier (left/top) ruling.
+            if idx == len(ordered) - 1:
+                kept[-1] = curr
+            continue
+        kept.append(curr)
+    return kept
+
+
+def propose_table_guides(
+    target: Union["Page", "Region"],
+    bounds: Optional[Dict[str, float]] = None,
+    words: Optional[Sequence[Dict[str, Any]]] = None,
+) -> Tuple[List[float], List[float]]:
+    """Propose an automatic initial set of vertical and horizontal guide lines.
+
+    Combines vector rulings (from PDF lines and rect edges) with word-gutter
+    column detection and text-line row separation so both ruled and borderless
+    tables open with a usable first attempt.
+    """
+    b = bounds if bounds is not None else _target_bounds(target)
+    word_list = list(words) if words is not None else _extract_target_words(target, b)
+    bx0, btop, bx1, bbottom = b["x0"], b["top"], b["x1"], b["bottom"]
+
+    v_rulings, h_rulings = _collect_vector_rulings(target, b, word_list)
+    v_rulings = _drop_empty_slivers(v_rulings, word_list, axis="v")
+    h_rulings = _drop_empty_slivers(h_rulings, word_list, axis="h")
+
+    if not word_list:
+        return (
+            _normalize_coords(v_rulings, bx0, bx1, min_spacing=3.0),
+            _normalize_coords(h_rulings, btop, bbottom, min_spacing=3.0),
+        )
+
+    cx0 = min(w["x0"] for w in word_list)
+    cx1 = max(w["x1"] for w in word_list)
+    ctop = min(w["top"] for w in word_list)
+    cbottom = max(w["bottom"] for w in word_list)
+    content_h = max(1.0, cbottom - ctop)
+
+    # --- Verticals: start with vector rulings, fill borderless gaps from body gutters ---
+    verticals: List[float] = list(v_rulings)
+    gutters, header_words = _body_word_gutters(word_list)
+    for g0, g1 in gutters:
+        gx = _pick_header_safe_cut(g0, g1, header_words)
+        if all(abs(gx - vx) >= 8.0 for vx in verticals) and _gutter_splits_words_in_span(
+            gx, verticals, word_list
+        ):
+            verticals.append(gx)
+
+    # Ensure outer left/right borders enclose table words.
+    if not verticals or min(verticals) > cx0 + 4.0:
+        verticals.append(max(bx0, cx0 - 2.0))
+    if not verticals or max(verticals) < cx1 - 4.0:
+        verticals.append(min(bx1, cx1 + 2.0))
+
+    verticals = _normalize_coords(verticals, bx0, bx1, min_spacing=4.0)
+
+    # --- Horizontals: use vector rulings when they span the table, else text lines ---
+    use_h_rulings = False
+    if len(h_rulings) >= 2:
+        ruling_span = h_rulings[-1] - h_rulings[0]
+        if ruling_span >= 0.45 * content_h:
+            use_h_rulings = True
+
+    if use_h_rulings:
+        horizontals: List[float] = list(h_rulings)
+        # Include header/footer words sitting immediately above/below the rulings
+        # (e.g. an unboxed header row directly above the top table border).
+        v_left = verticals[0] if verticals else cx0
+        v_right = verticals[-1] if verticals else cx1
+        table_words = [
+            w
+            for w in word_list
+            if (w["x0"] + w["x1"]) / 2.0 >= v_left - 4.0
+            and (w["x0"] + w["x1"]) / 2.0 <= v_right + 4.0
+        ]
+        above_words = [
+            w
+            for w in table_words
+            if w["bottom"] <= horizontals[0] + 2.0 and (horizontals[0] - w["top"]) <= 45.0
+        ]
+        if above_words:
+            horizontals.append(max(btop, min(w["top"] for w in above_words) - 2.0))
+        below_words = [
+            w
+            for w in table_words
+            if w["top"] >= horizontals[-1] - 2.0 and (w["bottom"] - horizontals[-1]) <= 45.0
+        ]
+        if below_words:
+            horizontals.append(min(bbottom, max(w["bottom"] for w in below_words) + 2.0))
+    else:
+        lines = _group_text_lines(word_list)
+        horizontals = []
+        if lines:
+            horizontals.append(max(btop, lines[0]["top"] - 2.0))
+            for prev_line, next_line in zip(lines, lines[1:]):
+                horizontals.append((prev_line["bottom"] + next_line["top"]) / 2.0)
+            horizontals.append(min(bbottom, lines[-1]["bottom"] + 2.0))
+
+    horizontals = _normalize_coords(horizontals, btop, bbottom, min_spacing=3.0)
+    return verticals, horizontals
+
+
+def _count_word_crossings(
+    verticals: Sequence[float],
+    horizontals: Sequence[float],
+    words: Sequence[Dict[str, Any]],
+) -> List[int]:
+    """Count words strictly cut by each vertical line inside the horizontal span."""
+    if len(horizontals) >= 2:
+        y_lo, y_hi = horizontals[0], horizontals[-1]
+        active_words = [
+            w for w in words if (w["top"] + w["bottom"]) / 2.0 >= y_lo and (w["top"] + w["bottom"]) / 2.0 <= y_hi
+        ]
+    else:
+        active_words = list(words)
+
+    counts: List[int] = []
+    for x in verticals:
+        crossed = sum(1 for w in active_words if w["x0"] < x - 0.5 and w["x1"] > x + 0.5)
+        counts.append(crossed)
+    return counts
+
+
+def _format_coord_list(coords: Sequence[float]) -> str:
+    return "[" + ", ".join(f"{float(c):.1f}" for c in coords) + "]"
+
+
+def _format_builder_code(
+    target_name: str,
+    verticals: Sequence[float],
+    horizontals: Sequence[float],
+    header_mode: str,
+) -> str:
+    """Generate plain Natural PDF Python code matching ``TableBuilder.extract_table()``."""
+    v_count = len(verticals)
+    h_count = len(horizontals)
+    to_df_call = "table.to_df()" if header_mode == "first" else "table.to_df(header=None)"
+
+    # Both axes present with >= 2 lines (standard case)
+    if v_count >= 2 and h_count >= 2:
+        return "\n".join(
+            [
+                f"guides = {target_name}.guides(",
+                f"    verticals={_format_coord_list(verticals)},",
+                f"    horizontals={_format_coord_list(horizontals)},",
+                ")",
+                "table = guides.extract_table()",
+                f"df = {to_df_call}",
+            ]
+        )
+
+    # Single-axis explicit guides (with >= 2 lines on the active axis)
+    if v_count >= 2 and h_count == 0:
+        return "\n".join(
+            [
+                f"guides = {target_name}.guides(",
+                f"    verticals={_format_coord_list(verticals)},",
+                ")",
+                "table = guides.extract_table()",
+                f"df = {to_df_call}",
+            ]
+        )
+    if h_count >= 2 and v_count == 0:
+        return "\n".join(
+            [
+                f"guides = {target_name}.guides(",
+                f"    horizontals={_format_coord_list(horizontals)},",
+                ")",
+                "table = guides.extract_table()",
+                f"df = {to_df_call}",
+            ]
+        )
+
+    # One or both axes have 1 line (outer boundaries complete the grid)
+    if v_count >= 1 and h_count >= 1:
+        return "\n".join(
+            [
+                f"guides = {target_name}.guides(",
+                f"    verticals={_format_coord_list(verticals)},",
+                f"    horizontals={_format_coord_list(horizontals)},",
+                ")",
+                "table = guides.extract_table(include_outer_boundaries=True)",
+                f"df = {to_df_call}",
+            ]
+        )
+
+    # Degenerate state (< 2 lines on one axis and 0 on the other, or 0 on both)
+    return "\n".join(
+        [
+            "from natural_pdf.tables import TableResult",
+            "",
+            "# Add at least 2 vertical or 2 horizontal lines to extract a table.",
+            "table = TableResult([])",
+            f"df = {to_df_call}",
+        ]
+    )
+
+
+class TableBuilder(_WIDGET_BASE):
+    """Interactive Jupyter widget for placing table column and row lines.
+
+    Created via ``page.table_builder()`` or ``region.table_builder()``.
+
+    Attributes:
+        guides: Current ``Guides`` instance bound to the target page or region.
+        code: Plain Natural PDF Python code matching the current lines.
+        verticals: Sorted list of vertical line X coordinates (PDF points).
+        horizontals: Sorted list of horizontal line Y coordinates (PDF points).
+    """
+
+    _esm = _load_asset_text(_ESM_PATH)
+    _css = _load_asset_text(_CSS_PATH)
+
+    image_uri = traitlets.Unicode("").tag(sync=True)
+    bounds = traitlets.Dict({}).tag(sync=True)
+    words = traitlets.List([]).tag(sync=True)
+    verticals = traitlets.List([]).tag(sync=True)
+    horizontals = traitlets.List([]).tag(sync=True)
+    initial_verticals = traitlets.List([]).tag(sync=True)
+    initial_horizontals = traitlets.List([]).tag(sync=True)
+    header_mode = traitlets.Unicode("first").tag(sync=True)
+    preview_rows = traitlets.List([]).tag(sync=True)
+    code = traitlets.Unicode("").tag(sync=True)
+    crossing_counts = traitlets.List([]).tag(sync=True)
+    status_message = traitlets.Unicode("").tag(sync=True)
+    error_message = traitlets.Unicode("").tag(sync=True)
+
+    def __init__(
+        self,
+        target: Union["Page", "Region"],
+        *,
+        resolution: int = 150,
+        verticals: Optional[Iterable[float]] = None,
+        horizontals: Optional[Iterable[float]] = None,
+        target_name: Optional[str] = None,
+        header_mode: str = "first",
+    ) -> None:
+        self._target = target
+        self._resolution = int(resolution)
+        self._target_name = target_name or ("region" if _is_region(target) else "page")
+        self._syncing = True
+        self._last_table = TableResult([])
+
+        bounds = _target_bounds(target)
+        words = _extract_target_words(target, bounds)
+        image_uri = _render_target_image_uri(target, resolution=self._resolution)
+
+        auto_v, auto_h = propose_table_guides(target, bounds=bounds, words=words)
+        init_v = (
+            _normalize_coords(verticals, bounds["x0"], bounds["x1"])
+            if verticals is not None
+            else auto_v
+        )
+        init_h = (
+            _normalize_coords(horizontals, bounds["top"], bounds["bottom"])
+            if horizontals is not None
+            else auto_h
+        )
+        normalized_header = "none" if header_mode in ("none", None, False) else "first"
+
+        super().__init__(
+            image_uri=image_uri,
+            bounds=bounds,
+            words=words,
+            verticals=list(init_v),
+            horizontals=list(init_h),
+            initial_verticals=list(init_v),
+            initial_horizontals=list(init_h),
+            header_mode=normalized_header,
+        )
+        self._syncing = False
+        self._recompute()
+
+    # ------------------------------------------------------------------
+    # Public Python API
+    # ------------------------------------------------------------------
+    @property
+    def guides(self) -> Guides:
+        """Return a ``Guides`` instance for the current vertical and horizontal lines."""
+        return self._target.guides(
+            verticals=list(self.verticals) if self.verticals else None,
+            horizontals=list(self.horizontals) if self.horizontals else None,
+        )
+
+    def extract_table(self, **kwargs: Any) -> TableResult:
+        """Run the real Natural PDF table extraction for the current guide lines."""
+        v_count = len(self.verticals)
+        h_count = len(self.horizontals)
+
+        if v_count >= 2 and h_count >= 2:
+            return self.guides.extract_table(**kwargs)
+        if (v_count >= 2 and h_count == 0) or (h_count >= 2 and v_count == 0):
+            return self.guides.extract_table(**kwargs)
+        if v_count >= 1 and h_count >= 1:
+            kwargs.setdefault("include_outer_boundaries", True)
+            return self.guides.extract_table(**kwargs)
+        return TableResult([])
+
+    def to_df(self, **kwargs: Any):
+        """Convert the current extracted table into a pandas DataFrame."""
+        if "header" not in kwargs and self.header_mode == "none":
+            kwargs["header"] = None
+        return self._last_table.to_df(**kwargs)
+
+    # ------------------------------------------------------------------
+    # Programmatic line editing helpers (mirrors interactive JS actions)
+    # ------------------------------------------------------------------
+    def set_verticals(self, values: Iterable[float]) -> "TableBuilder":
+        self.verticals = _normalize_coords(values, self.bounds["x0"], self.bounds["x1"])
+        return self
+
+    def set_horizontals(self, values: Iterable[float]) -> "TableBuilder":
+        self.horizontals = _normalize_coords(values, self.bounds["top"], self.bounds["bottom"])
+        return self
+
+    def add_vertical(self, x: float) -> "TableBuilder":
+        return self.set_verticals([*self.verticals, float(x)])
+
+    def move_vertical(self, index: int, x: float) -> "TableBuilder":
+        updated = list(self.verticals)
+        updated[index] = float(x)
+        return self.set_verticals(updated)
+
+    def remove_vertical(self, index: int) -> "TableBuilder":
+        updated = list(self.verticals)
+        updated.pop(index)
+        return self.set_verticals(updated)
+
+    def add_horizontal(self, y: float) -> "TableBuilder":
+        return self.set_horizontals([*self.horizontals, float(y)])
+
+    def move_horizontal(self, index: int, y: float) -> "TableBuilder":
+        updated = list(self.horizontals)
+        updated[index] = float(y)
+        return self.set_horizontals(updated)
+
+    def remove_horizontal(self, index: int) -> "TableBuilder":
+        updated = list(self.horizontals)
+        updated.pop(index)
+        return self.set_horizontals(updated)
+
+    def reset(self) -> "TableBuilder":
+        """Restore the initial auto-proposed vertical and horizontal lines."""
+        self._syncing = True
+        try:
+            self.verticals = list(self.initial_verticals)
+            self.horizontals = list(self.initial_horizontals)
+        finally:
+            self._syncing = False
+        self._recompute()
+        return self
+
+    # ------------------------------------------------------------------
+    # Reactive trait observers & recomputation
+    # ------------------------------------------------------------------
+    @traitlets.observe("verticals", "horizontals", "header_mode")
+    def _on_state_change(self, change: Dict[str, Any]) -> None:
+        if self._syncing:
+            return
+        name = change.get("name")
+        if name == "verticals":
+            norm = _normalize_coords(
+                change.get("new") or [], self.bounds["x0"], self.bounds["x1"]
+            )
+            if norm != list(self.verticals):
+                self._syncing = True
+                try:
+                    self.verticals = norm
+                finally:
+                    self._syncing = False
+        elif name == "horizontals":
+            norm = _normalize_coords(
+                change.get("new") or [], self.bounds["top"], self.bounds["bottom"]
+            )
+            if norm != list(self.horizontals):
+                self._syncing = True
+                try:
+                    self.horizontals = norm
+                finally:
+                    self._syncing = False
+        elif name == "header_mode":
+            val = "none" if change.get("new") == "none" else "first"
+            if val != self.header_mode:
+                self._syncing = True
+                try:
+                    self.header_mode = val
+                finally:
+                    self._syncing = False
+        self._recompute()
+
+    def _recompute(self) -> None:
+        self.code = _format_builder_code(
+            self._target_name,
+            self.verticals,
+            self.horizontals,
+            self.header_mode,
+        )
+        crossings = _count_word_crossings(self.verticals, self.horizontals, self.words)
+        self.crossing_counts = crossings
+
+        error_msg = ""
+        try:
+            table = self.extract_table()
+        except Exception as exc:
+            logger.debug("TableBuilder extraction failed: %s", exc)
+            table = TableResult([])
+            error_msg = str(exc)
+
+        self._last_table = table
+        rows = [
+            [None if cell is None else str(cell) for cell in row]
+            for row in table
+        ]
+        self.preview_rows = rows
+        self.error_message = error_msg
+
+        n_rows = len(rows)
+        n_cols = len(rows[0]) if rows else 0
+        total_crossings = sum(crossings)
+
+        if error_msg:
+            self.status_message = f"Extraction error: {error_msg}"
+        elif n_rows == 0:
+            self.status_message = (
+                f"{len(self.verticals)} vertical, {len(self.horizontals)} horizontal lines "
+                "· add at least 2 lines to extract a table"
+            )
+        else:
+            crossing_note = (
+                f" · {total_crossings} word crossing{'s' if total_crossings != 1 else ''}"
+                if total_crossings
+                else " · 0 word crossings"
+            )
+            self.status_message = (
+                f"{n_rows} row{'s' if n_rows != 1 else ''} × "
+                f"{n_cols} col{'s' if n_cols != 1 else ''}{crossing_note}"
+            )
+
+    if not _HAS_ANYWIDGET:
+
+        def _repr_html_(self) -> str:
+            """Static HTML fallback when ``anywidget`` is not installed."""
+            rows_html = ""
+            if self.preview_rows:
+                header_cells = "".join(
+                    f"<th style='border:1px solid #ddd;padding:4px 8px;background:#f5f5f5'>{html.escape(str(c or ''))}</th>"
+                    for c in self.preview_rows[0]
+                )
+                body_rows = "".join(
+                    "<tr>"
+                    + "".join(
+                        f"<td style='border:1px solid #ddd;padding:4px 8px'>{html.escape(str(c or ''))}</td>"
+                        for c in row
+                    )
+                    + "</tr>"
+                    for row in self.preview_rows[1:20]
+                )
+                rows_html = (
+                    f"<table style='border-collapse:collapse;font-size:12px;margin:8px 0'>"
+                    f"<thead><tr>{header_cells}</tr></thead><tbody>{body_rows}</tbody></table>"
+                )
+            return (
+                "<div style='border:1px solid #d0d7de;border-radius:6px;padding:12px;font-family:sans-serif'>"
+                "<p style='margin:0 0 8px'><strong>TableBuilder</strong>: install <code>anywidget</code> "
+                "(<code>pip install anywidget</code>) for interactive line dragging in Jupyter.</p>"
+                f"<div style='font-size:12px;color:#555'>{html.escape(self.status_message)}</div>"
+                f"{rows_html}"
+                f"<pre style='background:#f6f8fa;padding:8px;border-radius:4px;font-size:12px'>{html.escape(self.code)}</pre>"
+                "</div>"
+            )
+
+
+__all__ = ["TableBuilder", "propose_table_guides"]
