@@ -27,10 +27,6 @@ OPTIONAL_PACKAGES = [
     "paddlex[ocr]>=3.0.2",
     "surya-ocr<0.15",
     "doclayout_yolo",
-    # NOTE: python-doctr requires huggingface_hub<1.0 due to deprecated Repository import
-    # This pins transformers to 4.x (5.0+ requires hf-hub>=1.3). Remove when doctr fixes upstream:
-    # https://github.com/mindee/doctr/pull/2024
-    "huggingface_hub>=0.23.0,<1.0",
     "python-doctr[torch]",
     "openai",
     "lancedb",
@@ -38,6 +34,10 @@ OPTIONAL_PACKAGES = [
     "img2pdf",
     "jupytext",
     "nbformat",
+    # transformers 4.x and python-doctr need huggingface_hub<1.0. Installed near the end because
+    # each package is installed separately and later ones (surya, doctr, lancedb) upgrade it.
+    # Remove when doctr fixes upstream: https://github.com/mindee/doctr/pull/2024
+    "huggingface_hub>=0.23.0,<1.0",
     "pandas<3",  # pandas 3 needs numpy>=2.0.2, which the paddle pin below rules out
     "numpy<2.0",  # Must be last — PaddlePaddle incompatible with numpy 2.x
 ]

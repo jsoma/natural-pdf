@@ -369,6 +369,26 @@ def test_missing_image_errors(corpus):
     assert any("image not found" in e for e in errors)
 
 
+def test_missing_thumbnail_allowed_only_with_flag(corpus):
+    authored, executed, site, frags = corpus
+    write(authored, "p.md", '# T\n\n<img src="assets/slow-page-thumb.png" alt="x">\n')
+    _, _, errors = run_stage(corpus)
+    assert any("image not found" in e for e in errors)
+    _, _, errors = docs_stage.stage(
+        authored, executed, site, fragments_dir=frags, allow_missing_thumbnails=True
+    )
+    assert errors == []
+
+
+def test_flag_still_errors_on_other_missing_images(corpus):
+    authored, executed, site, frags = corpus
+    write(authored, "p.md", "# T\n\n![gone](nope.png)\n")
+    _, _, errors = docs_stage.stage(
+        authored, executed, site, fragments_dir=frags, allow_missing_thumbnails=True
+    )
+    assert any("image not found" in e for e in errors)
+
+
 # ---------------------------------------------------------------------------
 # admonitions / asides
 

@@ -25,8 +25,10 @@ permissions:
   contents: write
 
 concurrency:
-  group: docs-deploy-${{ github.ref }}
-  cancel-in-progress: true
+  # One group for every ref: a main push and a tag push both push gh-pages, and in
+  # separate groups they race and one push is rejected.
+  group: docs-deploy
+  cancel-in-progress: false
 
 jobs:
   build-and-deploy:

@@ -112,7 +112,7 @@ jobs:
         run: uv run --extra docs python scripts/generate_api_reference.py
 
       - name: Stage docs into Starlight site tree
-        run: uv run --extra docs python scripts/docs_stage.py
+        run: uv run --extra docs python scripts/docs_stage.py --allow-missing-thumbnails
 
       - name: Set up Node
         uses: actions/setup-node@v7.0.0

@@ -107,6 +107,7 @@ class StageContext:
     public_dir: Path
     fragments_dir: Path
     allow_missing_api: bool
+    allow_missing_thumbnails: bool = False
     pages: set[str] = field(default_factory=set)  # relative page paths, posix
     errors: list[str] = field(default_factory=list)
     copied_public: set[str] = field(default_factory=set)
@@ -391,6 +392,8 @@ def rewrite_image_src(src: str, page_rel: str, ctx: StageContext) -> str | None:
                 shutil.copy2(candidate, dest)
                 ctx.copied_public.add(resolved)
             return f"{BASE_URL}/{resolved}"
+    if ctx.allow_missing_thumbnails and resolved.endswith("-thumb.png"):
+        return None
     ctx.error(f"{page_rel}: referenced image not found: {src}")
     return None
 
@@ -600,6 +603,7 @@ def stage(
     site: Path,
     allow_missing_api: bool = False,
     fragments_dir: Path | None = None,
+    allow_missing_thumbnails: bool = False,
 ) -> tuple[int, int, list[str]]:
     """Run the staging pipeline. Returns (page_count, public_count, errors)."""
     if not authored.is_dir():
@@ -618,6 +622,7 @@ def stage(
         public_dir=public_dir,
         fragments_dir=(fragments_dir or REPO_ROOT / "temp" / "api-fragments").resolve(),
         allow_missing_api=allow_missing_api,
+        allow_missing_thumbnails=allow_missing_thumbnails,
     )
 
     pages = discover_pages(ctx)
@@ -638,6 +643,12 @@ def main(argv: list[str] | None = None) -> int:
         help="leave npdf-api:include markers in place when the fragment file is missing",
     )
     parser.add_argument(
+        "--allow-missing-thumbnails",
+        action="store_true",
+        help="skip card thumbnails (*-thumb.png) that were not generated; the fast docs tier "
+        "does not execute slow pages, so their thumbnails do not exist there",
+    )
+    parser.add_argument(
         "--fragments",
         default=None,
         type=Path,
@@ -651,6 +662,7 @@ def main(argv: list[str] | None = None) -> int:
         args.site,
         allow_missing_api=args.allow_missing_api,
         fragments_dir=args.fragments,
+        allow_missing_thumbnails=args.allow_missing_thumbnails,
     )
     if errors:
         print(f"docs_stage: {len(errors)} error(s):", file=sys.stderr)
