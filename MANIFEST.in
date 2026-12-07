@@ -5,6 +5,8 @@ include MANIFEST.in
 
 # Data files
 recursive-include natural_pdf/exporters/data *
+include natural_pdf/widgets/*.js
+include natural_pdf/widgets/*.css
 
 # Remove common build garbage
 global-exclude __pycache__ *.py[cod] *.so .DS_Store

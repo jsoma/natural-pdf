@@ -39,6 +39,7 @@ dependencies = [
     "scikit-image",
     "openai",
     "ipywidgets>=7.0.0",
+    "anywidget>=0.9.0",
     "python-bidi",
     "matplotlib",
     "onnxruntime<1.24; python_version < '3.11'",
@@ -186,6 +187,7 @@ include-package-data = false
 
 [tool.setuptools.package-data]
 "natural_pdf.exporters" = ["data/*.ttf", "data/*"]
+"natural_pdf.widgets" = ["*.js", "*.css"]
 
 [tool.setuptools.packages.find]
 where = ["."]
