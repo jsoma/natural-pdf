@@ -193,3 +193,16 @@ def test_failing_exclusion_still_applies_on_other_pages():
         assert 0 < second_after < second_before
     finally:
         pdf.close()
+
+
+def test_exclusion_error_raised_by_the_callable_is_skipped_too(practice_pdf_fresh):
+    page = practice_pdf_fresh.pages[0]
+    expected = page.extract_text()
+
+    def callback(_page):
+        raise ExclusionError("no matching boundary")
+
+    practice_pdf_fresh.add_exclusion(callback, label="boundary")
+
+    with pytest.warns(UserWarning, match="boundary.*ExclusionError"):
+        assert page.extract_text() == expected

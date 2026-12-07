@@ -31,9 +31,9 @@ def _warn_callable_failed(exclusion_item: Any, label: str, host: Any, exc: Excep
     page_number = getattr(host, "number", None)
     where = f"page {page_number}" if page_number is not None else type(host).__name__
     warnings.warn(
-        f"Exclusion {label!r} failed on {where} ({type(exc).__name__}: {exc}), so nothing "
-        "was excluded there. It is skipped the same way on any other page where it fails; "
-        "this warning is shown once. To exclude nothing on a page without raising, "
+        f"Exclusion {label!r} failed on {where} ({type(exc).__name__}: {exc}), so this "
+        "exclusion was skipped there. It is skipped the same way on any other page where "
+        "it fails; this warning is shown once. To exclude nothing on a page without raising, "
         "return None from the function.",
         UserWarning,
         stacklevel=2,
@@ -174,8 +174,6 @@ class ExclusionService:
                 try:
                     with context_mgr:
                         result = exclusion_item(host)
-                except ExclusionError:
-                    raise
                 except Exception as exc:
                     logger.debug("Exclusion %r failed: %s", exclusion_label, exc, exc_info=True)
                     _warn_callable_failed(exclusion_item, exclusion_label, host, exc)
