@@ -361,3 +361,23 @@ class TestSelectorToFilterFuncCompat:
         func = selector_to_filter_func(parsed)
         assert func(_make_element(bold=True)) is False
         assert func(_make_element(bold=False)) is True
+
+
+@pytest.mark.parametrize(
+    ("comparison", "matches"),
+    [
+        ("=12", True),
+        ("!=12", False),
+        ("<12", False),
+        ("<=12", True),
+        (">12", False),
+        (">=12", True),
+        ("=12.004", True),
+        ("=12.006", False),
+    ],
+)
+def test_numeric_selector_uses_hundredths(comparison, matches):
+    element = _make_element(size=11.999998)
+    matches_selector = selector_to_filter_func(parse_selector(f"text[size{comparison}]"))
+    assert matches_selector(element) is matches
+    assert element.size == 11.999998
