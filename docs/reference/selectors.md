@@ -67,6 +67,7 @@ Handled by the selector parser/executor itself rather than the clause registry.
 ## Attribute operators
 
 Applied in brackets, e.g. `text[size>12]`. Attribute names use CSS-style hyphens or Python-style underscores interchangeably.
+Numeric equality and ordering compare both values rounded to two decimal places. For example, `text[size=12]` matches text measured at 11.999998 pt. The element retains its original measurement.
 
 | Operator | Aliases | Meaning | Example |
 | --- | --- | --- | --- |

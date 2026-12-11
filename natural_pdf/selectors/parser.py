@@ -935,6 +935,11 @@ def _selector_bool(text: str) -> bool:
     )
 
 
+def _comparison_value(value: Any) -> Any:
+    """Compare PDF measurements at hundredth precision without changing the element."""
+    return round(value, 2) if isinstance(value, float) else value
+
+
 def _op_equal(name: str, value: Any) -> Tuple[Callable[[Any, Any], bool], str, Any]:
     if name in [
         "color",
@@ -971,7 +976,7 @@ def _op_equal(name: str, value: Any) -> Tuple[Callable[[Any, Any], bool], str, A
     def compare_equal(el_val: Any, sel_val: Any) -> bool:
         if isinstance(el_val, bool) and isinstance(sel_val, str):
             return el_val == _selector_bool(sel_val)
-        return bool(el_val == sel_val)
+        return bool(_comparison_value(el_val) == _comparison_value(sel_val))
 
     return compare_equal, f"= {value!r}", value
 
@@ -980,7 +985,7 @@ def _op_not_equal(name: str, value: Any) -> Tuple[Callable[[Any, Any], bool], st
     def compare_not_equal(el_val: Any, sel_val: Any) -> bool:
         if isinstance(el_val, bool) and isinstance(sel_val, str):
             return el_val != _selector_bool(sel_val)
-        return bool(el_val != sel_val)
+        return bool(_comparison_value(el_val) != _comparison_value(sel_val))
 
     return compare_not_equal, f"!= {value!r}", value
 
@@ -1041,7 +1046,7 @@ def _op_ge(name: str, value: Any) -> Tuple[Callable[[Any, Any], bool], str, Any]
         return (
             isinstance(el_val, (int, float))
             and isinstance(sel_val, (int, float))
-            and el_val >= sel_val
+            and _comparison_value(el_val) >= _comparison_value(sel_val)
         )
 
     return compare_ge, f">= {value!r}", value
@@ -1052,7 +1057,7 @@ def _op_le(name: str, value: Any) -> Tuple[Callable[[Any, Any], bool], str, Any]
         return (
             isinstance(el_val, (int, float))
             and isinstance(sel_val, (int, float))
-            and el_val <= sel_val
+            and _comparison_value(el_val) <= _comparison_value(sel_val)
         )
 
     return compare_le, f"<= {value!r}", value
@@ -1063,7 +1068,7 @@ def _op_gt(name: str, value: Any) -> Tuple[Callable[[Any, Any], bool], str, Any]
         return (
             isinstance(el_val, (int, float))
             and isinstance(sel_val, (int, float))
-            and el_val > sel_val
+            and _comparison_value(el_val) > _comparison_value(sel_val)
         )
 
     return compare_gt, f"> {value!r}", value
@@ -1074,7 +1079,7 @@ def _op_lt(name: str, value: Any) -> Tuple[Callable[[Any, Any], bool], str, Any]
         return (
             isinstance(el_val, (int, float))
             and isinstance(sel_val, (int, float))
-            and el_val < sel_val
+            and _comparison_value(el_val) < _comparison_value(sel_val)
         )
 
     return compare_lt, f"< {value!r}", value
