@@ -224,10 +224,23 @@ class DirectionalMixin:
         if name in ("y0", "y1"):
             edge = "top" if name == "y0" else "bottom"
             raise AttributeError(
-                f"{type(self).__name__} has no attribute {name!r}; use .{edge} (top-left origin). "
-                "To take the text under or beside a label, .below()/.right() with until= is usually simpler."
+                f"{type(self).__name__} has no attribute {name!r}; use .{edge}. Edges are "
+                ".x0, .top, .x1, .bottom (top-left origin); .left()/.right()/.above()/.below() are "
+                "methods that return regions. To take the text under or beside a label, "
+                ".below()/.right() with until= is usually simpler."
             )
         raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
+
+    def __getitem__(self, key: Any) -> Any:
+        if isinstance(key, str):
+            raise TypeError(
+                f"{type(self).__name__} is not a dict; use .{key} instead of [{key!r}] "
+                "(for example .text, .x0, .top, .x1, .bottom)."
+            )
+        raise TypeError(f"{type(self).__name__!r} object is not subscriptable")
+
+    # Defining __getitem__ would otherwise make elements iterable by index.
+    __iter__ = None
 
     # Inform static type checkers about required attributes.
     def _direction(

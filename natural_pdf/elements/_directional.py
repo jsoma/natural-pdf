@@ -172,8 +172,17 @@ def compute_direction(
 
     # 3. Handle 'until' selector if provided
     target = None
+    from natural_pdf.elements.element_collection import ElementCollection
+
+    if until is not None and not (
+        isinstance(until, (str, ElementCollection))
+        or all(hasattr(until, attr) for attr in ("x0", "x1", "top", "bottom", "page"))
+    ):
+        raise TypeError(
+            "until= takes a selector string, an element or region, or an ElementCollection, "
+            f"not {type(until).__name__}."
+        )
     if until:
-        from natural_pdf.elements.element_collection import ElementCollection
 
         # An explicit argument takes precedence over task-local/contextual
         # defaults.  ``Region.within()`` is task-local rather than global.
@@ -193,11 +202,6 @@ def compute_direction(
         elif all(hasattr(until, attr) for attr in ("x0", "x1", "top", "bottom", "page")):
             # An element or region found earlier: stop at its edge.
             all_matches = [cast(SupportsGeometry, until)] if until.page == host.page else []
-        elif not isinstance(until, str):
-            raise TypeError(
-                "until= takes a selector string, an element or region, or an ElementCollection, "
-                f"not {type(until).__name__}."
-            )
         else:
             # If we have a constraint region, search within it instead of the whole page
             from natural_pdf.elements.region import Region

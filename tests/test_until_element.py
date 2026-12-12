@@ -46,8 +46,15 @@ def test_right_until_element(page):
 
 def test_until_rejects_other_types(page):
     site = page.find("text:contains('Site:')")
-    with pytest.raises(TypeError, match="until= takes"):
-        site.below(until=5)
+    for bad in (5, 0, False, []):
+        with pytest.raises(TypeError, match="until= takes"):
+            site.below(until=bad)
+    # Empty selector strings and empty collections keep their old meaning: no boundary.
+    assert site.below(until="").bbox == site.below().bbox
+    assert (
+        site.below(until=page.find_all("text:contains('nothing like this')")).bbox
+        == site.below().bbox
+    )
 
 
 def test_find_rejects_an_element_with_a_hint(page):
@@ -83,3 +90,20 @@ def test_table_result_rows(page):
 def test_collection_to_df_points_to_tables(page):
     with pytest.raises(AttributeError, match=r"extract_table\(\)\.to_df\(\)"):
         page.find_all("text").to_df()
+
+
+def test_y0_hint_names_all_edges_and_left_is_a_method(page):
+    site = page.find("text:contains('Site:')")
+    with pytest.raises(AttributeError) as exc:
+        site.y0
+    assert ".x0, .top, .x1, .bottom" in str(exc.value) and "are methods" in str(exc.value)
+
+
+def test_subscript_hint_and_elements_stay_non_iterable(page):
+    site = page.find("text:contains('Site:')")
+    with pytest.raises(TypeError, match=r"use \.top instead of \['top'\]"):
+        site["top"]
+    with pytest.raises(TypeError, match="not iterable"):
+        iter(site)
+    with pytest.raises(TypeError, match="not iterable"):
+        iter(site.below(height=5))
