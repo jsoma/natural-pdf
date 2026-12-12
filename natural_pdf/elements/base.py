@@ -233,8 +233,11 @@ class DirectionalMixin:
 
     def __getitem__(self, key: Any) -> Any:
         if isinstance(key, str):
+            use = (
+                f"use .{key} instead of [{key!r}]" if hasattr(type(self), key) else "use attributes"
+            )
             raise TypeError(
-                f"{type(self).__name__} is not a dict; use .{key} instead of [{key!r}] "
+                f"{type(self).__name__} is not a dict; {use} "
                 "(for example .text, .x0, .top, .x1, .bottom)."
             )
         raise TypeError(f"{type(self).__name__!r} object is not subscriptable")

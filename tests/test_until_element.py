@@ -103,6 +103,9 @@ def test_subscript_hint_and_elements_stay_non_iterable(page):
     site = page.find("text:contains('Site:')")
     with pytest.raises(TypeError, match=r"use \.top instead of \['top'\]"):
         site["top"]
+    with pytest.raises(TypeError) as exc:
+        site["y0"]
+    assert ".y0" not in str(exc.value) and ".top" in str(exc.value)
     with pytest.raises(TypeError, match="not iterable"):
         iter(site)
     with pytest.raises(TypeError, match="not iterable"):
