@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Optional, Protocol, Union
 import natural_pdf
 
 if TYPE_CHECKING:  # pragma: no cover
+    from natural_pdf.elements.base import Element
     from natural_pdf.elements.region import Region
     from natural_pdf.flows.collections import FlowElementCollection, FlowRegionCollection
     from natural_pdf.flows.region import FlowRegion
@@ -39,7 +40,7 @@ class NavigationService:
         height: Optional[float] = None,
         width: str = "full",
         include_source: bool = False,
-        until: Optional[str] = None,
+        until: Optional[Union[str, "Element", "Region"]] = None,
         include_endpoint: bool = True,
         offset: Optional[float] = None,
         apply_exclusions: bool = True,
@@ -69,7 +70,7 @@ class NavigationService:
         height: Optional[float] = None,
         width: str = "full",
         include_source: bool = False,
-        until: Optional[str] = None,
+        until: Optional[Union[str, "Element", "Region"]] = None,
         include_endpoint: bool = True,
         offset: Optional[float] = None,
         apply_exclusions: bool = True,
@@ -99,7 +100,7 @@ class NavigationService:
         width: Optional[float] = None,
         height: str = "element",
         include_source: bool = False,
-        until: Optional[str] = None,
+        until: Optional[Union[str, "Element", "Region"]] = None,
         include_endpoint: bool = True,
         offset: Optional[float] = None,
         apply_exclusions: bool = True,
@@ -129,7 +130,7 @@ class NavigationService:
         width: Optional[float] = None,
         height: str = "element",
         include_source: bool = False,
-        until: Optional[str] = None,
+        until: Optional[Union[str, "Element", "Region"]] = None,
         include_endpoint: bool = True,
         offset: Optional[float] = None,
         apply_exclusions: bool = True,

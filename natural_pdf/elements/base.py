@@ -195,10 +195,9 @@ class DirectionalMixin:
     to create new regions in specific directions (left, right, above, below) relative
     to themselves. This forms the foundation of natural-pdf's spatial navigation system.
 
-    The directional methods use the PDF coordinate system where:
-    - x increases from left to right
-    - y increases from bottom to top (PDF standard)
-    - Origin (0, 0) is at the bottom-left of the page
+    Coordinates use a top-left origin, like pdfplumber's ``top``/``bottom``:
+    - x increases from left to right (``x0``, ``x1``)
+    - y increases from top to bottom (``top``, ``bottom``)
 
     Methods provided:
     - left(): Create region to the left
@@ -221,6 +220,15 @@ class DirectionalMixin:
         'x1', and 'bottom' attributes for coordinate calculations.
     """
 
+    def __getattr__(self, name: str) -> Any:
+        if name in ("y0", "y1"):
+            edge = "top" if name == "y0" else "bottom"
+            raise AttributeError(
+                f"{type(self).__name__} has no attribute {name!r}; use .{edge} (top-left origin). "
+                "To take the text under or beside a label, .below()/.right() with until= is usually simpler."
+            )
+        raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
+
     # Inform static type checkers about required attributes.
     def _direction(
         self,
@@ -228,7 +236,7 @@ class DirectionalMixin:
         size: Optional[float] = None,
         cross_size: str = "full",
         include_source: bool = False,
-        until: Optional[str] = None,
+        until: Optional[Union[str, "Element", "Region"]] = None,
         include_endpoint: bool = True,
         offset: float = 0.0,
         apply_exclusions: bool = True,
@@ -247,7 +255,7 @@ class DirectionalMixin:
             size: Size in the primary direction (width for horizontal, height for vertical)
             cross_size: Size in the cross direction ('full' or 'element')
             include_source: Whether to include this element/region's area in the result
-            until: Optional selector string to specify a boundary element
+            until: Optional selector string, element or region to stop at
             include_endpoint: Whether to include the boundary element found by 'until'
             offset: Pixel offset when excluding source/endpoint (default: None, uses natural_pdf.options.layout.directional_offset)
             apply_exclusions: Whether to respect exclusions when using 'until' selector (default: True)
@@ -283,7 +291,7 @@ class DirectionalMixin:
         size: Optional[float] = None,
         cross_size: str = "full",
         include_source: bool = False,
-        until: Optional[str] = None,
+        until: Optional[Union[str, "Element", "Region"]] = None,
         include_endpoint: bool = True,
         offset: float = 0.0,
         apply_exclusions: bool = True,
@@ -314,7 +322,7 @@ class DirectionalMixin:
         height: Optional[float] = None,
         width: str = "full",
         include_source: bool = False,
-        until: Optional[str] = None,
+        until: Optional[Union[str, "Element", "Region"]] = None,
         include_endpoint: bool = True,
         offset: Optional[float] = None,
         apply_exclusions: bool = True,
@@ -330,7 +338,7 @@ class DirectionalMixin:
             height: Height of the region above, in points
             width: Width mode - "full" (default) for full page width or "element" for element width
             include_source: Whether to include this element/region in the result (default: False)
-            until: Optional selector string to specify an upper boundary element
+            until: Optional selector string, element or region to stop at
             include_endpoint: Whether to include the boundary element in the region (default: True)
             offset: Pixel offset when excluding source/endpoint (default: None, uses natural_pdf.options.layout.directional_offset)
             apply_exclusions: Whether to respect exclusions when using 'until' selector (default: True)
@@ -379,7 +387,7 @@ class DirectionalMixin:
         height: Optional[float] = None,
         width: str = "full",
         include_source: bool = False,
-        until: Optional[str] = None,
+        until: Optional[Union[str, "Element", "Region"]] = None,
         include_endpoint: bool = True,
         offset: Optional[float] = None,
         apply_exclusions: bool = True,
@@ -395,7 +403,7 @@ class DirectionalMixin:
             height: Height of the region below, in points
             width: Width mode - "full" (default) for full page width or "element" for element width
             include_source: Whether to include this element/region in the result (default: False)
-            until: Optional selector string to specify a lower boundary element
+            until: Optional selector string, element or region to stop at
             include_endpoint: Whether to include the boundary element in the region (default: True)
             multipage: If True, allows the region to span multiple pages. Returns FlowRegion
                      if the result spans multiple pages, Region otherwise (default: None uses global option)
@@ -444,7 +452,7 @@ class DirectionalMixin:
         width: Optional[float] = None,
         height: str = "element",
         include_source: bool = False,
-        until: Optional[str] = None,
+        until: Optional[Union[str, "Element", "Region"]] = None,
         include_endpoint: bool = True,
         offset: Optional[float] = None,
         apply_exclusions: bool = True,
@@ -460,7 +468,7 @@ class DirectionalMixin:
             width: Width of the region to the left, in points
             height: Height mode - "element" (default) for element height or "full" for full page height
             include_source: Whether to include this element/region in the result (default: False)
-            until: Optional selector string to specify a left boundary element
+            until: Optional selector string, element or region to stop at
             include_endpoint: Whether to include the boundary element in the region (default: True)
             offset: Pixel offset when excluding source/endpoint (default: None, uses natural_pdf.options.layout.directional_offset)
             apply_exclusions: Whether to respect exclusions when using 'until' selector (default: True)
@@ -509,7 +517,7 @@ class DirectionalMixin:
         width: Optional[float] = None,
         height: str = "element",
         include_source: bool = False,
-        until: Optional[str] = None,
+        until: Optional[Union[str, "Element", "Region"]] = None,
         include_endpoint: bool = True,
         offset: Optional[float] = None,
         apply_exclusions: bool = True,
@@ -525,7 +533,7 @@ class DirectionalMixin:
             width: Width of the region to the right, in points
             height: Height mode - "element" (default) for element height or "full" for full page height
             include_source: Whether to include this element/region in the result (default: False)
-            until: Optional selector string to specify a right boundary element
+            until: Optional selector string, element or region to stop at
             include_endpoint: Whether to include the boundary element in the region (default: True)
             offset: Pixel offset when excluding source/endpoint (default: None, uses natural_pdf.options.layout.directional_offset)
             apply_exclusions: Whether to respect exclusions when using 'until' selector (default: True)
@@ -956,10 +964,9 @@ class Element(
     - Polygon support for complex shapes
     - Metadata storage for analysis results
 
-    All coordinates use the PDF coordinate system where:
-    - Origin (0, 0) is at the bottom-left of the page
-    - x increases from left to right
-    - y increases from bottom to top
+    Coordinates use a top-left origin, like pdfplumber's ``top``/``bottom``:
+    - x increases from left to right (``x0``, ``x1``)
+    - y increases from top to bottom (``top``, ``bottom``)
 
     Attributes:
         type: Element type (e.g., 'char', 'line', 'rect', 'image').

@@ -24,7 +24,7 @@ def compute_direction(
     size: Optional[float] = None,
     cross_size: str = "full",
     include_source: bool = False,
-    until: Optional[str] = None,
+    until: Optional[Union[str, "Element", "Region"]] = None,
     include_endpoint: bool = True,
     offset: float = 0.0,
     apply_exclusions: bool = True,
@@ -44,7 +44,7 @@ def compute_direction(
         size: Size in the primary direction (width for horizontal, height for vertical)
         cross_size: Size in the cross direction ('full' or 'element')
         include_source: Whether to include this element/region's area in the result
-        until: Optional selector string to specify a boundary element
+        until: Optional selector string, element or region to stop at
         include_endpoint: Whether to include the boundary element found by 'until'
         offset: Pixel offset when excluding source/endpoint (default: None, uses natural_pdf.options.layout.directional_offset)
         apply_exclusions: Whether to respect exclusions when using 'until' selector (default: True)
@@ -190,6 +190,14 @@ def compute_direction(
                 for m in until
                 if hasattr(m, "page") and getattr(m, "page") == host.page
             ]
+        elif all(hasattr(until, attr) for attr in ("x0", "x1", "top", "bottom", "page")):
+            # An element or region found earlier: stop at its edge.
+            all_matches = [cast(SupportsGeometry, until)] if until.page == host.page else []
+        elif not isinstance(until, str):
+            raise TypeError(
+                "until= takes a selector string, an element or region, or an ElementCollection, "
+                f"not {type(until).__name__}."
+            )
         else:
             # If we have a constraint region, search within it instead of the whole page
             from natural_pdf.elements.region import Region
@@ -436,7 +444,7 @@ def compute_direction_multipage(
     size: Optional[float] = None,
     cross_size: str = "full",
     include_source: bool = False,
-    until: Optional[str] = None,
+    until: Optional[Union[str, "Element", "Region"]] = None,
     include_endpoint: bool = True,
     offset: float = 0.0,
     apply_exclusions: bool = True,

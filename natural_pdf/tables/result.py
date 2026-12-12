@@ -41,6 +41,11 @@ class TableResult(Sequence):
         return iter(self._rows)
 
     @property
+    def rows(self) -> List[List[Any]]:
+        """The table's rows as lists of cell values, header row included."""
+        return [list(row) for row in self._rows]
+
+    @property
     def headers(self) -> Optional[List[Any]]:
         """Return stored header values if available, otherwise fallback to the first row."""
         if self._headers is not None:

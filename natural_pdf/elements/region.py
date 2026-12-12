@@ -736,7 +736,7 @@ class Region(
         size: Optional[float] = None,
         cross_size: str = "full",
         include_source: bool = False,
-        until: Optional[str] = None,
+        until: Optional[Union[str, "Element", "Region"]] = None,
         include_endpoint: bool = True,
         offset: Optional[float] = None,
         apply_exclusions: bool = True,
@@ -786,7 +786,7 @@ class Region(
         height: Optional[float] = None,
         width: str = "full",
         include_source: bool = False,
-        until: Optional[str] = None,
+        until: Optional[Union[str, "Element", "Region"]] = None,
         include_endpoint: bool = True,
         offset: Optional[float] = None,
         apply_exclusions: bool = True,
@@ -802,7 +802,7 @@ class Region(
             height: Height of the region above, in points
             width: Width mode - "full" for full page width or "element" for element width
             include_source: Whether to include this region in the result (default: False)
-            until: Optional selector string to specify an upper boundary element
+            until: Optional selector string, element or region to stop at
             include_endpoint: Whether to include the boundary element in the region (default: True)
             offset: Pixel offset when excluding source/endpoint (default: None, uses natural_pdf.options.layout.directional_offset)
             multipage: Override global multipage behaviour; defaults to None meaning use global option.
@@ -831,7 +831,7 @@ class Region(
         height: Optional[float] = None,
         width: str = "full",
         include_source: bool = False,
-        until: Optional[str] = None,
+        until: Optional[Union[str, "Element", "Region"]] = None,
         include_endpoint: bool = True,
         offset: Optional[float] = None,
         apply_exclusions: bool = True,
@@ -847,7 +847,7 @@ class Region(
             height: Height of the region below, in points
             width: Width mode - "full" for full page width or "element" for element width
             include_source: Whether to include this region in the result (default: False)
-            until: Optional selector string to specify a lower boundary element
+            until: Optional selector string, element or region to stop at
             include_endpoint: Whether to include the boundary element in the region (default: True)
             offset: Pixel offset when excluding source/endpoint (default: None, uses natural_pdf.options.layout.directional_offset)
             multipage: Override global multipage behaviour; defaults to None meaning use global option.
@@ -876,7 +876,7 @@ class Region(
         width: Optional[float] = None,
         height: str = "element",
         include_source: bool = False,
-        until: Optional[str] = None,
+        until: Optional[Union[str, "Element", "Region"]] = None,
         include_endpoint: bool = True,
         offset: Optional[float] = None,
         apply_exclusions: bool = True,
@@ -892,7 +892,7 @@ class Region(
             width: Width of the region to the left, in points
             height: Height mode - "full" for full page height or "element" for element height
             include_source: Whether to include this region in the result (default: False)
-            until: Optional selector string to specify a left boundary element
+            until: Optional selector string, element or region to stop at
             include_endpoint: Whether to include the boundary element in the region (default: True)
             offset: Pixel offset when excluding source/endpoint (default: None, uses natural_pdf.options.layout.directional_offset)
             multipage: Override global multipage behaviour; defaults to None meaning use global option.
@@ -921,7 +921,7 @@ class Region(
         width: Optional[float] = None,
         height: str = "element",
         include_source: bool = False,
-        until: Optional[str] = None,
+        until: Optional[Union[str, "Element", "Region"]] = None,
         include_endpoint: bool = True,
         offset: Optional[float] = None,
         apply_exclusions: bool = True,
@@ -937,7 +937,7 @@ class Region(
             width: Width of the region to the right, in points
             height: Height mode - "full" for full page height or "element" for element height
             include_source: Whether to include this region in the result (default: False)
-            until: Optional selector string to specify a right boundary element
+            until: Optional selector string, element or region to stop at
             include_endpoint: Whether to include the boundary element in the region (default: True)
             offset: Pixel offset when excluding source/endpoint (default: None, uses natural_pdf.options.layout.directional_offset)
             multipage: Override global multipage behaviour; defaults to None meaning use global option.
@@ -1849,9 +1849,7 @@ class Region(
         """Acquire and render this region's untransformed spatial text."""
 
         with exclusion_evaluation_scope(self):
-            spatial_input = self._spatial_text_input(
-                apply_exclusions=apply_exclusions, source=self
-            )
+            spatial_input = self._spatial_text_input(apply_exclusions=apply_exclusions, source=self)
         return extract_spatial_text(spatial_input, layout=layout)
 
     def extract_table(self, *args, **kwargs) -> TableResult:

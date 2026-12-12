@@ -525,6 +525,14 @@ class ElementCollection(
 
         return resolve_highlighter(self._elements)
 
+    def __getattr__(self, name: str) -> Any:
+        if name in ("to_df", "df"):
+            raise AttributeError(
+                f"ElementCollection has no {name!r}. For a table, call .extract_table().to_df() on the "
+                "page or region; for one text value per element, use .extract_each_text()."
+            )
+        raise AttributeError(f"'ElementCollection' object has no attribute {name!r}")
+
     def __len__(self) -> int:
         """Get the number of elements in the collection."""
         return len(self._elements)

@@ -105,6 +105,17 @@ def normalize_selector_input(
         raise ValueError("Provide either 'selector' or 'text', not both.")
     if selector is None and text is None:
         raise ValueError("Provide either 'selector' or 'text'.")
+    if selector is not None and not isinstance(selector, str):
+        hint = (
+            " To stop a .below()/.above()/.left()/.right() region at an element you already found,"
+            " pass the element as until=."
+            if hasattr(selector, "bbox")
+            else ""
+        )
+        raise TypeError(
+            f"{context}() takes a selector string such as 'text:contains(\"Total\")', "
+            f"not {type(selector).__name__}.{hint}"
+        )
 
     if text is not None:
         effective_selector = build_text_contains_selector(text)

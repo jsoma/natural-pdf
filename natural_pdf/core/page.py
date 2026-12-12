@@ -1448,7 +1448,14 @@ class Page(
             context=self._context,
         )
 
-    def create_region(self, x0: float, top: float, x1: float, bottom: float) -> Any:
+    def create_region(
+        self,
+        x0: Optional[float] = None,
+        top: Optional[float] = None,
+        x1: Optional[float] = None,
+        bottom: Optional[float] = None,
+        **kwargs: Any,
+    ) -> Any:
         """
         Create a region on this page with the specified coordinates.
 
@@ -1461,6 +1468,19 @@ class Page(
         Returns:
             Region object for the specified coordinates
         """
+        if kwargs:
+            names = ", ".join(sorted(kwargs))
+            raise TypeError(
+                f"create_region() takes x0, top, x1, bottom (top-left origin), not {names}. "
+                "To make a region from a label, element.below()/.right() with until= is usually simpler."
+            )
+        missing = [
+            n for n, v in (("x0", x0), ("top", top), ("x1", x1), ("bottom", bottom)) if v is None
+        ]
+        if missing:
+            raise TypeError(
+                f"create_region() needs x0, top, x1, bottom; missing {', '.join(missing)}."
+            )
         from natural_pdf.elements.region import Region
 
         return Region(self, (x0, top, x1, bottom))
